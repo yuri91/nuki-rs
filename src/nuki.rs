@@ -288,24 +288,17 @@ impl Nuki {
             name_suffix: None,
             nonce,
         };
-        let resp: message::Status = self.send(&req).await?;
-        if resp.status != message::StatusKind::Accepted {
-            bail!("Unexpected return status: {:?}", resp.status);
-        }
+        let mut status: message::Status = self.send(&req).await?;
 
-        let resp: message::KeyturnerStates = self.receive().await?;
-        if resp.lock_state != message::LockState::Unlocking {
-            bail!("Unexpected lock state: {:?}", resp.lock_state);
-        }
-
-        let resp: message::KeyturnerStates = self.receive().await?;
-        if resp.lock_state != message::LockState::Unlocked {
-            bail!("Unexpected lock state: {:?}", resp.lock_state);
-        }
-
-        let resp: message::Status = self.send(&req).await?;
-        if resp.status != message::StatusKind::Complete {
-            bail!("Unexpected return status: {:?}", resp.status);
+        // After accepting the action the lock reports its state as it changes
+        // (e.g. unlocking, then unlocked) and finally signals completion.
+        while status.status == message::StatusKind::Accepted {
+            match self.receive().await? {
+                message::LockActionUpdate::States(states) => {
+                    log::info!("Lock state: {:?}", states.lock_state);
+                }
+                message::LockActionUpdate::Status(s) => status = s,
+            }
         }
         Ok(())
     }

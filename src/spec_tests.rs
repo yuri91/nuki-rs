@@ -316,3 +316,31 @@ fn decrypt_checks_auth_id() {
         "Message for another auth_id! expected: 3, found: 2"
     );
 }
+
+#[test]
+fn lock_action_updates() {
+    use message::LockActionUpdate;
+    let decode = |s: &str| message::decode::<LockActionUpdate>(&with_crc(s));
+    // "Perform unlock" example, steps 4 and 7.
+    let Ok(LockActionUpdate::Status(status)) = decode("0E0001") else {
+        panic!("expected a status");
+    };
+    assert_eq!(status.status, message::StatusKind::Accepted);
+    let Ok(LockActionUpdate::Status(status)) = decode("0E0000") else {
+        panic!("expected a status");
+    };
+    assert_eq!(status.status, message::StatusKind::Complete);
+    let Ok(LockActionUpdate::States(states)) = decode("0C00020200E0070307080F1E3C00C9050001020002")
+    else {
+        panic!("expected keyturner states");
+    };
+    assert_eq!(states.lock_state, message::LockState::Unlocking);
+    assert_eq!(
+        decode("1200220D00").unwrap_err().to_string(),
+        "Error report! code: 0x22, cmd: LockAction"
+    );
+    assert_eq!(
+        decode("0400").unwrap_err().to_string(),
+        "Unexpected command: Challenge"
+    );
+}

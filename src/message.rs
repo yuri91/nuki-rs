@@ -18,7 +18,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use binrw::helpers::until_eof;
 use binrw::io::{Cursor, NoSeek};
-use binrw::{BinRead, BinWrite, binread};
+use binrw::{BinRead, BinResult, BinWrite, binread};
 use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
 
 use crate::command::{self, CommandId};
@@ -31,9 +31,17 @@ pub trait Message: std::fmt::Debug {
 /// A message the client can send.
 pub trait Encode: Message + for<'a> BinWrite<Args<'a> = ()> {}
 impl<M: Message + for<'a> BinWrite<Args<'a> = ()>> Encode for M {}
-/// A message the client can receive.
-pub trait Decode: Message + for<'a> BinRead<Args<'a> = ()> {}
-impl<M: Message + for<'a> BinRead<Args<'a> = ()>> Decode for M {}
+/// A message, or a choice of messages, the client can receive.
+pub trait Decode: Sized + std::fmt::Debug {
+    /// Decodes the body of a `cmd` message, or returns `None` if `cmd` is not
+    /// a command this type represents.
+    fn decode_body(cmd: CommandId, cur: &mut Cursor<&[u8]>) -> Option<BinResult<Self>>;
+}
+impl<M: Message + for<'a> BinRead<Args<'a> = ()>> Decode for M {
+    fn decode_body(cmd: CommandId, cur: &mut Cursor<&[u8]>) -> Option<BinResult<Self>> {
+        (cmd == M::CMD).then(|| M::read_le(cur))
+    }
+}
 
 #[derive(BinRead, PartialEq, Eq, Clone, Debug)]
 #[br(little)]
@@ -255,21 +263,35 @@ impl Message for RequestData {
     const CMD: CommandId = CommandId::RequestData;
 }
 
+/// What the lock sends while it carries out a lock action.
+#[derive(Debug)]
+pub enum LockActionUpdate {
+    States(KeyturnerStates),
+    Status(Status),
+}
+impl Decode for LockActionUpdate {
+    fn decode_body(cmd: CommandId, cur: &mut Cursor<&[u8]>) -> Option<BinResult<Self>> {
+        KeyturnerStates::decode_body(cmd, cur)
+            .map(|r| r.map(Self::States))
+            .or_else(|| Status::decode_body(cmd, cur).map(|r| r.map(Self::Status)))
+    }
+}
+
 fn decode_inner<M: Decode>(data: &[u8]) -> Result<M> {
     log::debug!("decode_inner: {:x?}", data);
     let mut cur = Cursor::new(data);
     let cmd = command::parse(u16::read_le(&mut cur)?)?;
-    let msg = if cmd == M::CMD {
-        M::read_le(&mut cur).with_context(|| format!("Invalid {cmd} message"))?
-    } else if cmd == ErrorReport::CMD {
-        let err = ErrorReport::read_le(&mut cur)?;
-        bail!(
-            "Error report! code: 0x{:x?}, cmd: {}",
-            err.error_code,
-            err.command
-        );
-    } else {
-        bail!("Unexpected command: {cmd}");
+    let msg = match M::decode_body(cmd, &mut cur) {
+        Some(msg) => msg.with_context(|| format!("Invalid {cmd} message"))?,
+        None if cmd == ErrorReport::CMD => {
+            let err = ErrorReport::read_le(&mut cur)?;
+            bail!(
+                "Error report! code: 0x{:x?}, cmd: {}",
+                err.error_code,
+                err.command
+            );
+        }
+        None => bail!("Unexpected command: {cmd}"),
     };
     let rest = &data[cur.position() as usize..];
     ensure!(rest.is_empty(), "Unexpected extra bytes: {rest:x?}");
