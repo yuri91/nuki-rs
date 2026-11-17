@@ -88,3 +88,69 @@ fn keyturner_states_decryption() {
     // auth id, command id, then the (2016-era, 15 byte) keyturner states.
     assert_eq!(data, hex_vec("020000000C00020100E0070307080F1E3C0000200A"));
 }
+
+#[test]
+fn lock_action_encoding() {
+    // "Perform unlock" example, step 3 (without the auth id prefix and CRC).
+    let nonce = hex("57D95521BEA186B5A9244F025737924C5B7E33592D0614D5F6EF2E2F142C6D4B");
+    let msg = message::LockAction::new(message::LockActionKind::Unlock, 0, 0, None, &nonce);
+    let encoded = message::encode(&msg);
+    assert_eq!(
+        encoded[..encoded.len() - 2],
+        hex_vec("0D0001000000000057D95521BEA186B5A9244F025737924C5B7E33592D0614D5F6EF2E2F142C6D4B")
+    );
+}
+
+/// Appends the CRC to a hex-encoded plain message.
+fn with_crc(s: &str) -> Vec<u8> {
+    let mut data = hex_vec(s);
+    crc::wrap(&mut data);
+    data
+}
+
+#[test]
+fn keyturner_states_decoding() {
+    // Not from the spec: its example predates the fields after the timezone.
+    let payload = with_crc(concat!(
+        "0C00",           // command
+        "020300",         // door mode, unlocked, system trigger
+        "E0070307080F1E", // 2016-03-07 08:15:30
+        "3C00",           // UTC+60
+        "C9",             // battery: critical, not charging, 100%
+        "050001020002",   // config count, lock'n'go, last action/trigger/status, door closed
+        "000000000000",   // trailing bytes
+    ));
+    let msg: message::KeyturnerStates = message::decode(&payload).unwrap();
+    assert_eq!(msg.nuki_state, message::NukiState::DoorMode);
+    assert_eq!(msg.lock_state, message::LockState::Unlocked);
+    assert_eq!(msg.trigger, message::Trigger::System);
+    assert_eq!(msg.current_time, hex::<7>("E0070307080F1E"));
+    assert_eq!(msg.timezone_offset, 60);
+    assert!(msg.battery_critical);
+    assert!(!msg.battery_charging);
+    assert_eq!(msg.battery_percentage, 100);
+    assert_eq!(msg.config_update_count, 5);
+    assert_eq!(msg.last_lock_action, 1);
+    assert_eq!(msg.last_lock_action_trigger, message::Trigger::Button);
+    assert_eq!(msg.door_sensor_state, message::DoorSensorState::DoorClosed);
+}
+
+#[test]
+fn decoding_errors() {
+    let err = |s: &str| {
+        message::decode::<message::Status>(&with_crc(s))
+            .unwrap_err()
+            .to_string()
+    };
+    // K_ERROR_BAD_NONCE reported for a Lock Action
+    assert_eq!(
+        err("1200220D00"),
+        "Error report! code: 0x22, cmd: LockAction"
+    );
+    assert_eq!(err("0400"), "Unexpected command: Challenge");
+    assert_eq!(err("0E000001"), "Unexpected extra bytes: [1]");
+    assert_eq!(err("FF7F00"), "Unknown command: 7fff");
+    // The binrw error with the details is kept as the cause.
+    assert_eq!(err("0E0007"), "Invalid Status message");
+    assert_eq!(err("0E00"), "Invalid Status message");
+}

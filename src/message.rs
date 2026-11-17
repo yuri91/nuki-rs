@@ -15,12 +15,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
+use binrw::io::{Cursor, NoSeek};
+use binrw::{BinRead, BinWrite, binread};
 use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
-use num_enum::{IntoPrimitive, TryFromPrimitive};
-use std::convert::TryInto;
-use std::io::Cursor;
-use std::io::Read;
 
 use crate::command::{self, CommandId};
 use crate::crc;
@@ -30,36 +28,24 @@ pub trait Message: std::fmt::Debug {
     const CMD: CommandId;
 }
 /// A message the client can send.
-pub trait Encode: Message {
-    fn encode(&self, buf: &mut Vec<u8>);
-}
+pub trait Encode: Message + for<'a> BinWrite<Args<'a> = ()> {}
+impl<M: Message + for<'a> BinWrite<Args<'a> = ()>> Encode for M {}
 /// A message the client can receive.
-pub trait Decode: Message + Sized {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self>;
-}
+pub trait Decode: Message + for<'a> BinRead<Args<'a> = ()> {}
+impl<M: Message + for<'a> BinRead<Args<'a> = ()>> Decode for M {}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[br(little)]
 pub struct ErrorReport {
     pub error_code: i8,
     pub command: CommandId,
 }
-
 impl Message for ErrorReport {
     const CMD: CommandId = CommandId::ErrorReport;
 }
-impl Decode for ErrorReport {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let error_code = read_u8(cur)? as i8;
-        let command = read_u16(cur)?;
-        let command = command::parse(command)?;
-        Ok(ErrorReport {
-            error_code,
-            command,
-        })
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinRead, BinWrite, PartialEq, Eq, Clone, Debug)]
+#[brw(little)]
 pub struct PublicKey {
     pub key: crypto::PublicKey,
 }
@@ -71,35 +57,18 @@ impl PublicKey {
 impl Message for PublicKey {
     const CMD: CommandId = CommandId::PublicKey;
 }
-impl Encode for PublicKey {
-    fn encode(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.key);
-    }
-}
-impl Decode for PublicKey {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let mut key = [0u8; 32];
-        cur.read_exact(&mut key)?;
-        Ok(PublicKey { key })
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[br(little)]
 pub struct Challenge {
     pub nonce: [u8; 32],
 }
 impl Message for Challenge {
     const CMD: CommandId = CommandId::Challenge;
 }
-impl Decode for Challenge {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let mut nonce = [0u8; 32];
-        cur.read_exact(&mut nonce)?;
-        Ok(Challenge { nonce })
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
 pub struct AuthorizationAuthenticator {
     pub authenticator: [u8; 32],
 }
@@ -113,13 +82,9 @@ impl AuthorizationAuthenticator {
 impl Message for AuthorizationAuthenticator {
     const CMD: CommandId = CommandId::AuthorizationAuthenticator;
 }
-impl Encode for AuthorizationAuthenticator {
-    fn encode(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.authenticator);
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
 pub struct AuthorizationData {
     pub authenticator: [u8; 32],
     pub id_type: u8,
@@ -147,17 +112,9 @@ impl AuthorizationData {
 impl Message for AuthorizationData {
     const CMD: CommandId = CommandId::AuthorizationData;
 }
-impl Encode for AuthorizationData {
-    fn encode(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.authenticator);
-        buf.push(self.id_type);
-        buf.extend_from_slice(&self.app_id.to_le_bytes());
-        buf.extend_from_slice(&self.name);
-        buf.extend_from_slice(&self.nonce);
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[br(little)]
 pub struct AuthorizationId {
     pub authenticator: [u8; 32],
     pub auth_id: u32,
@@ -167,25 +124,9 @@ pub struct AuthorizationId {
 impl Message for AuthorizationId {
     const CMD: CommandId = CommandId::AuthorizationId;
 }
-impl Decode for AuthorizationId {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let mut authenticator = [0; 32];
-        let mut uuid = [0; 16];
-        let mut nonce = [0; 32];
-        cur.read_exact(&mut authenticator)?;
-        let auth_id = read_u32(cur)?;
-        cur.read_exact(&mut uuid)?;
-        cur.read_exact(&mut nonce)?;
-        Ok(AuthorizationId {
-            authenticator,
-            auth_id,
-            uuid,
-            nonce,
-        })
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
 pub struct AuthorizationIdComfirmation {
     pub authenticator: [u8; 32],
     pub auth_id: u32,
@@ -201,66 +142,67 @@ impl AuthorizationIdComfirmation {
 impl Message for AuthorizationIdComfirmation {
     const CMD: CommandId = CommandId::AuthorizationIdConfirmation;
 }
-impl Encode for AuthorizationIdComfirmation {
-    fn encode(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&self.authenticator);
-        buf.extend_from_slice(&self.auth_id.to_le_bytes());
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[br(little)]
 pub struct Status {
     pub status: StatusKind,
 }
-#[derive(PartialEq, Eq, Clone, Debug)]
-#[repr(u8)]
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
 pub enum StatusKind {
     Complete = 0x00,
     Accepted = 0x01,
 }
-
 impl Message for Status {
     const CMD: CommandId = CommandId::Status;
 }
-impl Decode for Status {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let status = read_u8(cur)?;
-        let status = match status {
-            0 => StatusKind::Complete,
-            1 => StatusKind::Accepted,
-            _ => bail!("Invalid status value: {status}"),
-        };
-        Ok(Status { status })
-    }
-}
 
+#[binread]
 #[derive(PartialEq, Eq, Clone, Debug)]
+#[br(little)]
 pub struct KeyturnerStates {
     pub nuki_state: NukiState,
     pub lock_state: LockState,
     pub trigger: Trigger,
     pub current_time: [u8; 7],
     pub timezone_offset: i16,
+
+    #[br(temp)]
+    critical_battery_state: u8,
+    #[br(calc = critical_battery_state & 0x01 == 0x01)]
     pub battery_critical: bool,
+    #[br(calc = critical_battery_state & 0x02 == 0x02)]
     pub battery_charging: bool,
+    #[br(calc = (critical_battery_state & 0xfc) >> 1)]
     pub battery_percentage: u8,
+
     pub config_update_count: u8,
     pub lock_n_go_timer: u8,
     pub last_lock_action: u8,
     pub last_lock_action_trigger: Trigger,
     pub last_lock_action_completion_status: u8,
     pub door_sensor_state: DoorSensorState,
+
+    // night mode flag. NOTE: Seems incorrect!
+    #[br(temp)]
+    _nightmode: u16,
+    #[br(temp)]
+    _accessory_battery_state: u8,
+    // Next 3 bytes are not documented
+    #[br(temp)]
+    _undocumented: [u8; 3],
 }
-#[derive(PartialEq, Eq, Clone, Copy, Debug, TryFromPrimitive)]
-#[repr(u8)]
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
 pub enum NukiState {
     Uninitialized = 0x00,
     PairingMode = 0x01,
     DoorMode = 0x02,
     MaintenanceMode = 0x04,
 }
-#[derive(PartialEq, Eq, Clone, Copy, Debug, TryFromPrimitive)]
-#[repr(u8)]
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
 pub enum LockState {
     Uncalibrated = 0x00,
     Locked = 0x01,
@@ -275,8 +217,8 @@ pub enum LockState {
     MotorBlocked = 0xfe,
     Undefined = 0xff,
 }
-#[derive(PartialEq, Eq, Clone, Copy, Debug, TryFromPrimitive)]
-#[repr(u8)]
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
 pub enum Trigger {
     System = 0x00,
     Manual = 0x01,
@@ -284,8 +226,8 @@ pub enum Trigger {
     Automatic = 0x03,
     AutoLock = 0x06,
 }
-#[derive(PartialEq, Eq, Clone, Copy, Debug, TryFromPrimitive)]
-#[repr(u8)]
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
 pub enum DoorSensorState {
     Unavailable = 0x00,
     Deactivated = 0x01,
@@ -294,54 +236,12 @@ pub enum DoorSensorState {
     DoorStateUnknown = 0x04,
     Calibrating = 0x05,
 }
-
 impl Message for KeyturnerStates {
     const CMD: CommandId = CommandId::KeyturnerStates;
 }
-impl Decode for KeyturnerStates {
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let nuki_state = read_u8(cur)?.try_into()?;
-        let lock_state = read_u8(cur)?.try_into()?;
-        let trigger = read_u8(cur)?.try_into()?;
-        let mut current_time = [0; 7];
-        cur.read_exact(&mut current_time)?;
-        let timezone_offset = read_i16(cur)?;
-        let critical_battery_state = read_u8(cur)?;
-        let battery_critical = (critical_battery_state & 0x01) == 0x01;
-        let battery_charging = (critical_battery_state & 0x02) == 0x02;
-        let battery_percentage = (critical_battery_state & 0xfc) >> 1;
-        let config_update_count = read_u8(cur)?;
-        let lock_n_go_timer = read_u8(cur)?;
-        let last_lock_action = read_u8(cur)?;
-        let last_lock_action_trigger = read_u8(cur)?.try_into()?;
-        let last_lock_action_completion_status = read_u8(cur)?;
-        let door_sensor_state = read_u8(cur)?.try_into()?;
-        read_u16(cur)?; // night mode flag. NOTE: Seems incorrect!
-        read_u8(cur)?; // Accessory battery state;
-        // Next 3 bytes are not documented
-        read_u8(cur)?;
-        read_u8(cur)?;
-        read_u8(cur)?;
-        Ok(KeyturnerStates {
-            nuki_state,
-            lock_state,
-            trigger,
-            current_time,
-            timezone_offset,
-            battery_critical,
-            battery_charging,
-            battery_percentage,
-            config_update_count,
-            lock_n_go_timer,
-            last_lock_action,
-            last_lock_action_trigger,
-            last_lock_action_completion_status,
-            door_sensor_state,
-        })
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
 pub struct LockAction {
     pub lock_action: LockActionKind,
     pub app_id: u32,
@@ -349,8 +249,8 @@ pub struct LockAction {
     pub name_suffix: Option<[u8; 20]>,
     pub nonce: [u8; 32],
 }
-#[derive(PartialEq, Eq, Clone, Copy, Debug, IntoPrimitive)]
-#[repr(u8)]
+#[derive(BinWrite, PartialEq, Eq, Clone, Copy, Debug)]
+#[bw(repr = u8)]
 pub enum LockActionKind {
     Unlock = 0x01,
     Lock = 0x02,
@@ -382,19 +282,9 @@ impl LockAction {
 impl Message for LockAction {
     const CMD: CommandId = CommandId::LockAction;
 }
-impl Encode for LockAction {
-    fn encode(&self, buf: &mut Vec<u8>) {
-        buf.push(self.lock_action.into());
-        buf.extend_from_slice(&self.app_id.to_le_bytes());
-        buf.push(self.flags);
-        if let Some(name_suffix) = &self.name_suffix {
-            buf.extend_from_slice(name_suffix);
-        }
-        buf.extend_from_slice(&self.nonce);
-    }
-}
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
 pub struct RequestData {
     pub command: CommandId,
 }
@@ -406,21 +296,15 @@ impl RequestData {
 impl Message for RequestData {
     const CMD: CommandId = CommandId::RequestData;
 }
-impl Encode for RequestData {
-    fn encode(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(&u16::from(self.command).to_le_bytes());
-    }
-}
 
 fn decode_inner<M: Decode>(data: &[u8]) -> Result<M> {
     log::debug!("decode_inner: {:x?}", data);
     let mut cur = Cursor::new(data);
-    let cmd = read_u16(&mut cur)?;
-    let cmd = command::parse(cmd)?;
+    let cmd = command::parse(u16::read_le(&mut cur)?)?;
     let msg = if cmd == M::CMD {
-        M::decode(&mut cur)?
+        M::read_le(&mut cur).with_context(|| format!("Invalid {cmd} message"))?
     } else if cmd == ErrorReport::CMD {
-        let err = ErrorReport::decode(&mut cur)?;
+        let err = ErrorReport::read_le(&mut cur)?;
         bail!(
             "Error report! code: 0x{:x?}, cmd: {}",
             err.error_code,
@@ -429,11 +313,8 @@ fn decode_inner<M: Decode>(data: &[u8]) -> Result<M> {
     } else {
         bail!("Unexpected command: {cmd}");
     };
-    ensure!(
-        cur.position() as usize == data.len(),
-        "Unexpected extra bytes: {:x?}",
-        remaining_slice(&cur)
-    );
+    let rest = &data[cur.position() as usize..];
+    ensure!(rest.is_empty(), "Unexpected extra bytes: {rest:x?}");
     Ok(msg)
 }
 
@@ -443,8 +324,11 @@ pub fn decode<M: Decode>(payload: &[u8]) -> Result<M> {
 }
 
 fn encode_inner<M: Encode>(m: &M, buf: &mut Vec<u8>) {
-    buf.extend_from_slice(&u16::from(M::CMD).to_le_bytes());
-    m.encode(buf);
+    let mut writer = NoSeek::new(buf);
+    M::CMD
+        .write_le(&mut writer)
+        .and_then(|()| m.write_le(&mut writer))
+        .expect("writing to a Vec cannot fail");
 }
 
 pub fn encode<M: Encode>(m: &M) -> Vec<u8> {
@@ -469,51 +353,34 @@ pub fn encrypt<M: Encode>(msg: &M, auth_id: u32, key: &crypto::Key) -> Vec<u8> {
     payload
 }
 
+/// The unencrypted prefix (ADATA) of an encrypted message.
+#[derive(BinRead, Debug)]
+#[br(little)]
+struct EncryptedHeader {
+    nonce: crypto::Nonce,
+    auth_id: u32,
+    len: u16,
+}
+
 pub fn decrypt<M: Decode>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     log::debug!("decrypting: {:x?}", payload);
     let mut cur = Cursor::new(payload);
-    let mut nonce: crypto::Nonce = [0; 24];
-    cur.read_exact(&mut nonce)?;
-    let auth_id = read_u32(&mut cur)?;
-    let len = read_u16(&mut cur)? as usize;
-    let encrypted = remaining_slice(&cur);
+    let header = EncryptedHeader::read(&mut cur)?;
+    let encrypted = &payload[cur.position() as usize..];
     ensure!(
-        len == encrypted.len(),
+        header.len as usize == encrypted.len(),
         "Inconsistent length! outer: {}, inner: {}",
-        len,
+        header.len,
         encrypted.len()
     );
-    let plain = crypto::decrypt(encrypted, &nonce, key)?;
+    let plain = crypto::decrypt(encrypted, &header.nonce, key)?;
     let data = crc::unwrap(&plain)?;
     let mut cur = Cursor::new(data);
-    let auth_id_inner = read_u32(&mut cur)?;
+    let auth_id_inner = u32::read_le(&mut cur)?;
     ensure!(
-        auth_id_inner == auth_id,
-        "Inconsistent auth_id! outer: {auth_id}, inner: {auth_id_inner}"
+        auth_id_inner == header.auth_id,
+        "Inconsistent auth_id! outer: {}, inner: {auth_id_inner}",
+        header.auth_id
     );
-    let m = decode_inner(remaining_slice(&cur))?;
-    Ok(m)
-}
-
-fn read_array<const N: usize>(cur: &mut Cursor<&[u8]>) -> Result<[u8; N]> {
-    let mut buf = [0; N];
-    cur.read_exact(&mut buf)?;
-    Ok(buf)
-}
-fn read_u8(cur: &mut Cursor<&[u8]>) -> Result<u8> {
-    Ok(read_array::<1>(cur)?[0])
-}
-fn read_u16(cur: &mut Cursor<&[u8]>) -> Result<u16> {
-    Ok(u16::from_le_bytes(read_array(cur)?))
-}
-fn read_u32(cur: &mut Cursor<&[u8]>) -> Result<u32> {
-    Ok(u32::from_le_bytes(read_array(cur)?))
-}
-fn read_i16(cur: &mut Cursor<&[u8]>) -> Result<i16> {
-    Ok(i16::from_le_bytes(read_array(cur)?))
-}
-
-fn remaining_slice<'a>(cur: &Cursor<&'a [u8]>) -> &'a [u8] {
-    let len = cur.position().min(cur.get_ref().len() as u64);
-    &cur.get_ref()[(len as usize)..]
+    decode_inner(&data[cur.position() as usize..])
 }

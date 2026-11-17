@@ -15,10 +15,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use num_enum::{IntoPrimitive, TryFromPrimitive};
+use binrw::io::Cursor;
+use binrw::{BinRead, binrw};
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug, IntoPrimitive, TryFromPrimitive)]
-#[repr(u16)]
+#[binrw]
+#[brw(little, repr = u16)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum CommandId {
     RequestData = 0x0001,
     PublicKey = 0x0003,
@@ -75,7 +77,8 @@ pub enum CommandId {
 }
 
 pub fn parse(cmd: u16) -> anyhow::Result<CommandId> {
-    CommandId::try_from(cmd).map_err(|_| anyhow::anyhow!("Unknown command: {cmd:x}"))
+    CommandId::read_le(&mut Cursor::new(cmd.to_le_bytes()))
+        .map_err(|_| anyhow::anyhow!("Unknown command: {cmd:x}"))
 }
 
 impl std::fmt::Display for CommandId {
