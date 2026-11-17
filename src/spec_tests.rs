@@ -256,3 +256,52 @@ fn authorization_id_confirmation_encoding() {
         hex_vec("1E00D36427B554B2394AA96F99F524B189E0A312B65226E929B7E7C76F4D4D197072E05C34007BF4")
     );
 }
+
+const KEYTURNER_STATES_CHUNKS: [&str; 4] = [
+    "90B0757CFED0243017EAF5E089F8583B9839D61B",
+    "050924D2020000002700B13938B67121B6D528E7",
+    "DE206B0D7C5A94587A471B33EBFB012CED8F1261",
+    "135566ED756E3910B5",
+];
+
+#[test]
+fn encrypted_reassembly() {
+    // The indications of the "Read lock state" example, as they arrive.
+    let mut buf = Vec::new();
+    let mut complete = Vec::new();
+    for chunk in KEYTURNER_STATES_CHUNKS {
+        buf.extend(hex_vec(chunk));
+        complete.push(message::encrypted_complete(&buf).unwrap());
+    }
+    assert_eq!(complete, [false, false, false, true]);
+    buf.push(0);
+    assert!(message::encrypted_complete(&buf).is_err());
+}
+
+#[test]
+fn plain_reassembly() {
+    // The lock's public key, split the way a 20 byte MTU would.
+    let payload = hex_vec(&format!("0300{SL_PUBLIC}A446"));
+    let mut buf = Vec::new();
+    let mut complete = Vec::new();
+    for chunk in payload.chunks(20) {
+        buf.extend(chunk);
+        complete.push(message::plain_complete(&buf).unwrap());
+    }
+    assert_eq!(complete, [false, true]);
+    // One byte too many.
+    buf.push(0);
+    assert!(message::plain_complete(&buf).is_err());
+
+    // Too short to tell, then the 5 byte Status COMPLETE and a 7 byte error report.
+    assert!(!message::plain_complete(&[0x0E]).unwrap());
+    assert!(message::plain_complete(&hex_vec("0E00009DD7")).unwrap());
+    assert!(message::plain_complete(&with_crc("1200100300")).unwrap());
+    // The 88 byte Authorization-ID from the pairing example.
+    let auth_id = hex_vec(AUTH_ID_MSG);
+    assert!(!message::plain_complete(&auth_id[..80]).unwrap());
+    assert!(message::plain_complete(&auth_id).unwrap());
+    // Commands the lock never sends unencrypted, and unknown ones.
+    assert!(message::plain_complete(&hex_vec("0C00")).is_err());
+    assert!(message::plain_complete(&hex_vec("FF7F")).is_err());
+}

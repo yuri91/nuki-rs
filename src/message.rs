@@ -320,6 +320,49 @@ struct EncryptedHeader {
     len: u16,
 }
 
+/// Size of the unencrypted prefix: nonce, authorization id and length.
+const ENCRYPTED_HEADER_LEN: usize = 24 + 4 + 2;
+/// Whether `buf`, the indications received so far, holds a whole unencrypted
+/// message. These carry no length field, but every message the lock sends
+/// unencrypted has a fixed size, known from its command identifier.
+pub fn plain_complete(buf: &[u8]) -> Result<bool> {
+    let Some(cmd) = buf.first_chunk::<2>() else {
+        return Ok(false);
+    };
+    let cmd = command::parse(u16::from_le_bytes(*cmd))?;
+    let payload_len = match cmd {
+        CommandId::PublicKey | CommandId::Challenge => 32,
+        CommandId::AuthorizationId => 32 + 4 + 16 + 32,
+        CommandId::Status => 1,
+        CommandId::ErrorReport => 1 + 2,
+        _ => bail!("Unexpected unencrypted command: {cmd}"),
+    };
+    // Command identifier, payload and CRC.
+    let total = 2 + payload_len + 2;
+    ensure!(
+        buf.len() <= total,
+        "Inconsistent length! expected: {total}, received: {}",
+        buf.len()
+    );
+    Ok(buf.len() == total)
+}
+
+/// Whether `buf`, the indications received so far, holds a whole encrypted
+/// message, according to the length in its header.
+pub fn encrypted_complete(buf: &[u8]) -> Result<bool> {
+    let Some(header) = buf.first_chunk::<ENCRYPTED_HEADER_LEN>() else {
+        return Ok(false);
+    };
+    let len = u16::from_le_bytes([header[28], header[29]]) as usize;
+    let total = ENCRYPTED_HEADER_LEN + len;
+    ensure!(
+        buf.len() <= total,
+        "Inconsistent length! expected: {total}, received: {}",
+        buf.len()
+    );
+    Ok(buf.len() == total)
+}
+
 pub fn decrypt<M: Decode>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     log::debug!("decrypting: {:x?}", payload);
     let mut cur = Cursor::new(payload);

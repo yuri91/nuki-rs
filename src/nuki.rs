@@ -100,13 +100,24 @@ impl NukiInner {
             keyturner,
         })
     }
-    async fn wait_for_notification(&mut self, uuid: Uuid) -> Result<Vec<u8>> {
+    /// Receives one message on a characteristic. The lock may split it over
+    /// several indications, so they are collected until `is_complete`.
+    async fn receive_message(
+        &mut self,
+        uuid: Uuid,
+        is_complete: fn(&[u8]) -> Result<bool>,
+    ) -> Result<Vec<u8>> {
+        let mut buf = Vec::new();
         while let Some(n) = self.stream.next().await {
-            if n.uuid == uuid {
-                return Ok(n.value);
-            } else {
+            if n.uuid != uuid {
                 log::debug!("Ignored notification: {:?}", n);
+                continue;
             }
+            buf.extend_from_slice(&n.value);
+            if is_complete(&buf)? {
+                return Ok(buf);
+            }
+            log::debug!("Partial message, {} bytes so far", buf.len());
         }
         bail!("Unexpected stream end");
     }
@@ -120,7 +131,7 @@ impl NukiUnpaired {
             .await?;
         let data = self
             .inner
-            .wait_for_notification(self.inner.keyturner_pairing.uuid)
+            .receive_message(self.inner.keyturner_pairing.uuid, message::plain_complete)
             .await?;
         let reply = message::decode(&data)?;
         Ok(reply)
@@ -242,7 +253,7 @@ impl Nuki {
     async fn receive<REP: message::Decode>(&mut self) -> Result<REP> {
         let data = self
             .inner
-            .wait_for_notification(self.inner.keyturner.uuid)
+            .receive_message(self.inner.keyturner.uuid, message::encrypted_complete)
             .await?;
         let reply = message::decrypt(&data, &self.shared_key)?;
         Ok(reply)
