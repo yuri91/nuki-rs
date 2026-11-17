@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use anyhow::Context;
 use dryoc::classic::crypto_box::{crypto_box_beforenm, crypto_box_keypair};
 use dryoc::classic::crypto_secretbox::{
     crypto_secretbox_easy, crypto_secretbox_keygen, crypto_secretbox_open_easy,
@@ -79,7 +80,11 @@ pub fn encrypt(buf: &mut Vec<u8>, message: &[u8], nonce: &Nonce, key: &Key) -> a
 
 pub fn decrypt(ciphertext: &[u8], nonce: &Nonce, key: &Key) -> anyhow::Result<Vec<u8>> {
     log::debug!("decrypting: {:x?}", ciphertext);
-    let mut msg = vec![0; ciphertext.len() - CRYPTO_SECRETBOX_MACBYTES];
+    let len = ciphertext
+        .len()
+        .checked_sub(CRYPTO_SECRETBOX_MACBYTES)
+        .context("Ciphertext too short to hold a MAC")?;
+    let mut msg = vec![0; len];
     crypto_secretbox_open_easy(&mut msg, ciphertext, nonce, key)?;
     log::debug!("decrypted: {:x?}", msg);
     Ok(msg)

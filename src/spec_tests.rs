@@ -344,3 +344,12 @@ fn lock_action_updates() {
         "Unexpected command: Challenge"
     );
 }
+
+#[test]
+fn short_input_is_an_error() {
+    assert!(crc::unwrap(&[]).is_err());
+    assert!(crc::unwrap(&[1]).is_err());
+    assert!(crypto::decrypt(&[0; 15], &[0; 24], &hex(SESSION_SHARED)).is_err());
+    assert!(message::decode::<message::Status>(&[]).is_err());
+    assert!(message::decrypt::<message::Status>(&[0; 10], 2, &hex(SESSION_SHARED)).is_err());
+}
