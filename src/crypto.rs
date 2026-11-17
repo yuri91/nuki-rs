@@ -38,12 +38,27 @@ pub fn gen_keypair() -> (PublicKey, SecretKey) {
     crypto_box_keypair()
 }
 
-pub fn h1<'a>(data: impl IntoIterator<Item = &'a [u8]>, key: &Key) -> [u8; 32] {
+fn h1_state<'a>(data: impl IntoIterator<Item = &'a [u8]>, key: &Key) -> HmacSha256 {
     let mut hmac = HmacSha256::new(key);
     for d in data {
         hmac.update(d);
     }
-    hmac.finalize()
+    hmac
+}
+
+pub fn h1<'a>(data: impl IntoIterator<Item = &'a [u8]>, key: &Key) -> [u8; 32] {
+    h1_state(data, key).finalize()
+}
+
+/// Checks, in constant time, that `authenticator` is the `h1` of `data`.
+pub fn verify_h1<'a>(
+    data: impl IntoIterator<Item = &'a [u8]>,
+    key: &Key,
+    authenticator: &[u8; 32],
+) -> anyhow::Result<()> {
+    h1_state(data, key)
+        .verify(authenticator)
+        .map_err(|_| anyhow::anyhow!("Authenticator mismatch"))
 }
 
 /// The spec's `kdf1(dh1(sk, pk))`: X25519 followed by HSalsa20 with a zero

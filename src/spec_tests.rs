@@ -208,3 +208,51 @@ fn decoding_errors() {
     assert_eq!(err("0E0007"), "Invalid Status message");
     assert_eq!(err("0E00"), "Invalid Status message");
 }
+
+// "Authorize App" example, steps 16-21.
+const NONCE_A: &str = "A72AE5BB4726C60FBB1AA28297081DCE45F76731711E39AC2B5FF9ACBDF03844";
+const AUTH_ID_MSG: &str = concat!(
+    "07006156B043406A20B4FCEF7E0684F4BDF4950420DD87FE855DB76306819A5B0C",
+    "BAE05C34000177383DA0D13BD22354671DE3C7DF4FD3E6BD6162D21E61A313FF0",
+    "43AAD58C68652E338A4BF9FC7D99857B0DB85A3A9EA4C",
+);
+
+fn verify_authorization_id(msg: &message::AuthorizationId, nonce_a: &[u8; 32]) -> Result<()> {
+    crypto::verify_h1(
+        [
+            &msg.auth_id.to_le_bytes()[..],
+            &msg.uuid[..],
+            &msg.nonce[..],
+            &nonce_a[..],
+        ],
+        &hex(PAIRING_SHARED),
+        &msg.authenticator,
+    )
+}
+
+#[test]
+fn authorization_id_authenticator() {
+    let mut msg: message::AuthorizationId = message::decode(&hex_vec(AUTH_ID_MSG)).unwrap();
+    verify_authorization_id(&msg, &hex(NONCE_A)).unwrap();
+    // A different client nonce or a tampered message must be rejected.
+    assert!(verify_authorization_id(&msg, &[0; 32]).is_err());
+    msg.auth_id += 1;
+    assert!(verify_authorization_id(&msg, &hex(NONCE_A)).is_err());
+}
+
+#[test]
+fn authorization_id_confirmation_encoding() {
+    let msg: message::AuthorizationId = message::decode(&hex_vec(AUTH_ID_MSG)).unwrap();
+    let authenticator = crypto::h1(
+        [&msg.auth_id.to_le_bytes()[..], &msg.nonce[..]],
+        &hex(PAIRING_SHARED),
+    );
+    let req = message::AuthorizationIdConfirmation {
+        authenticator,
+        auth_id: msg.auth_id,
+    };
+    assert_eq!(
+        message::encode(&req),
+        hex_vec("1E00D36427B554B2394AA96F99F524B189E0A312B65226E929B7E7C76F4D4D197072E05C34007BF4")
+    );
+}

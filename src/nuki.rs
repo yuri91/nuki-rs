@@ -182,11 +182,21 @@ impl NukiUnpaired {
         };
         let resp: message::AuthorizationId = self.send(&req).await?;
 
-        // TODO: check authenticator consistency
         let auth_id = resp.auth_id;
-
         let nonce_nuki3 = resp.nonce;
         let auth_id_bytes = auth_id.to_le_bytes();
+        crypto::verify_h1(
+            [
+                &auth_id_bytes[..],
+                &resp.uuid[..],
+                &nonce_nuki3[..],
+                &nonce[..],
+            ],
+            &shared_key,
+            &resp.authenticator,
+        )
+        .context("The Smart Lock failed to authenticate itself")?;
+
         let authenticator = crypto::h1([&auth_id_bytes[..], &nonce_nuki3[..]], &shared_key);
 
         let req = message::AuthorizationIdConfirmation {
