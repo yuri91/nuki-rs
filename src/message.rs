@@ -363,10 +363,15 @@ pub fn encrypted_complete(buf: &[u8]) -> Result<bool> {
     Ok(buf.len() == total)
 }
 
-pub fn decrypt<M: Decode>(payload: &[u8], key: &crypto::Key) -> Result<M> {
+pub fn decrypt<M: Decode>(payload: &[u8], auth_id: u32, key: &crypto::Key) -> Result<M> {
     log::debug!("decrypting: {:x?}", payload);
     let mut cur = Cursor::new(payload);
     let header = EncryptedHeader::read(&mut cur)?;
+    ensure!(
+        header.auth_id == auth_id,
+        "Message for another auth_id! expected: {auth_id}, found: {}",
+        header.auth_id
+    );
     let encrypted = &payload[cur.position() as usize..];
     ensure!(
         header.len as usize == encrypted.len(),

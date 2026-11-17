@@ -305,3 +305,14 @@ fn plain_reassembly() {
     assert!(message::plain_complete(&hex_vec("0C00")).is_err());
     assert!(message::plain_complete(&hex_vec("FF7F")).is_err());
 }
+
+#[test]
+fn decrypt_checks_auth_id() {
+    let payload = hex_vec(&KEYTURNER_STATES_CHUNKS.concat());
+    let err = message::decrypt::<message::KeyturnerStates>(&payload, 3, &hex(SESSION_SHARED))
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Message for another auth_id! expected: 3, found: 2"
+    );
+}

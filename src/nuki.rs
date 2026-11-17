@@ -255,7 +255,7 @@ impl Nuki {
             .inner
             .receive_message(self.inner.keyturner.uuid, message::encrypted_complete)
             .await?;
-        let reply = message::decrypt(&data, &self.shared_key)?;
+        let reply = message::decrypt(&data, self.auth.auth_id, &self.shared_key)?;
         Ok(reply)
     }
     async fn send<REP: message::Decode, REQ: message::Encode>(&mut self, r: &REQ) -> Result<REP> {
