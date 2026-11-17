@@ -148,7 +148,7 @@ impl NukiUnpaired {
         let reply: message::PublicKey = self.send(&req).await?;
 
         let nuki_pubkey = reply.key;
-        let shared_key = crypto::get_shared_key(&privkey, &nuki_pubkey);
+        let shared_key = crypto::get_shared_key(&privkey, &nuki_pubkey)?;
 
         let req = message::PublicKey::new(pubkey);
         let resp: message::Challenge = self.send(&req).await?;
@@ -207,7 +207,7 @@ impl Nuki {
     }
     pub async fn with_auth(auth: AuthState) -> Result<Nuki> {
         let inner = NukiInner::new().await?;
-        let shared_key = crypto::get_shared_key(&auth.privkey, &auth.nuki_pubkey);
+        let shared_key = crypto::get_shared_key(&auth.privkey, &auth.nuki_pubkey)?;
         Ok(Nuki {
             auth,
             shared_key,

@@ -29,17 +29,17 @@ pub fn gen_key() -> Key {
 }
 
 pub fn gen_nonce() -> Nonce {
-    Nonce::gen()
+    Nonce::generate()
 }
 
 pub fn gen_keypair() -> (PublicKey, SecretKey) {
     crypto_box_keypair()
 }
 
-pub fn dh1(local_priv: &SecretKey, remote_pub: &PublicKey) -> Key {
+pub fn dh1(local_priv: &SecretKey, remote_pub: &PublicKey) -> anyhow::Result<Key> {
     let mut ret = [0; 32];
-    crypto_scalarmult(&mut ret, local_priv, remote_pub);
-    ret
+    crypto_scalarmult(&mut ret, local_priv, remote_pub)?;
+    Ok(ret)
 }
 
 pub fn kdf1(dh1: &Key) -> Key {
@@ -57,8 +57,8 @@ pub fn h1<'a>(data: impl IntoIterator<Item=&'a [u8]>, key: &Key) -> [u8; 32] {
     hmac.finalize()
 }
 
-pub fn get_shared_key(local_priv: &SecretKey, remote_pub: &PublicKey) -> Key {
-    kdf1(&dh1(local_priv, remote_pub))
+pub fn get_shared_key(local_priv: &SecretKey, remote_pub: &PublicKey) -> anyhow::Result<Key> {
+    Ok(kdf1(&dh1(local_priv, remote_pub)?))
 }
 
 pub fn encrypt(buf: &mut Vec<u8>, message: &[u8], nonce: &Nonce, key: &Key) -> anyhow::Result<()> {
