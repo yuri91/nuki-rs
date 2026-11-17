@@ -24,18 +24,14 @@ use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures_util::stream::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
-use uuid::Uuid;
+use uuid::{Uuid, uuid};
 
 use anyhow::{Context, Result, bail};
 
 type NotificationStream = Pin<Box<dyn Stream<Item = btleplug::api::ValueNotification> + Send>>;
 
-const KEYTURNER_PAIRING_GDIO: Uuid = Uuid::from_bytes([
-    0xa9, 0x2e, 0xe1, 0x01, 0x55, 0x01, 0x11, 0xe4, 0x91, 0x6c, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66,
-]);
-const KEYTURNER_USDIO: Uuid = Uuid::from_bytes([
-    0xa9, 0x2e, 0xe2, 0x02, 0x55, 0x01, 0x11, 0xe4, 0x91, 0x6c, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66,
-]);
+const KEYTURNER_PAIRING_GDIO: Uuid = uuid!("a92ee101-5501-11e4-916c-0800200c9a66");
+const KEYTURNER_USDIO: Uuid = uuid!("a92ee202-5501-11e4-916c-0800200c9a66");
 
 const APP_ID: u32 = 0xc0febabeu32;
 
