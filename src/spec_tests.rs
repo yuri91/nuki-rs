@@ -205,8 +205,8 @@ fn decoding_errors() {
     assert_eq!(err("0E000001"), "Unexpected extra bytes: [1]");
     assert_eq!(err("FF7F00"), "Unknown command: 7fff");
     // The binrw error with the details is kept as the cause.
-    assert_eq!(err("0E0007"), "Invalid Status message");
-    assert_eq!(err("0E00"), "Invalid Status message");
+    assert_eq!(err("0E0007"), "Invalid Status message: [0e, 00, 07]");
+    assert_eq!(err("0E00"), "Invalid Status message: [0e, 00]");
 }
 
 // "Authorize App" example, steps 16-21.

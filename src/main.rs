@@ -25,13 +25,14 @@ mod spec_tests;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    env_logger::init();
+    // Progress is logged to stderr; RUST_LOG overrides the level.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let mut nuki = if let Ok(auth) = std::fs::read_to_string("auth.json") {
-        println!("already authenticated");
+        log::info!("Using the authorization saved in auth.json");
         let auth = serde_json::from_str(&auth)?;
         nuki::Nuki::with_auth(auth).await?
     } else {
-        println!("pairing...");
+        log::info!("No auth.json found");
         let n = nuki::Nuki::pair().await?;
         let auth = n.get_auth();
         let dump = serde_json::to_string(&auth)?;

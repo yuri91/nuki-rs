@@ -278,11 +278,11 @@ impl Decode for LockActionUpdate {
 }
 
 fn decode_inner<M: Decode>(data: &[u8]) -> Result<M> {
-    log::debug!("decode_inner: {:x?}", data);
+    log::trace!("Plaintext: {data:02x?}");
     let mut cur = Cursor::new(data);
     let cmd = command::parse(u16::read_le(&mut cur)?)?;
     let msg = match M::decode_body(cmd, &mut cur) {
-        Some(msg) => msg.with_context(|| format!("Invalid {cmd} message"))?,
+        Some(msg) => msg.with_context(|| format!("Invalid {cmd} message: {data:02x?}"))?,
         None if cmd == ErrorReport::CMD => {
             let err = ErrorReport::read_le(&mut cur)?;
             bail!(
@@ -386,7 +386,6 @@ pub fn encrypted_complete(buf: &[u8]) -> Result<bool> {
 }
 
 pub fn decrypt<M: Decode>(payload: &[u8], auth_id: u32, key: &crypto::Key) -> Result<M> {
-    log::debug!("decrypting: {:x?}", payload);
     let mut cur = Cursor::new(payload);
     let header = EncryptedHeader::read(&mut cur)?;
     ensure!(

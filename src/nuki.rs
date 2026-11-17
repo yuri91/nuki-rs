@@ -67,6 +67,7 @@ impl NukiInner {
 
         let mut events = central.events().await?;
         // start scanning for devices
+        log::info!("Scanning for the Smart Lock");
         central.start_scan(ScanFilter::default()).await?;
 
         // Wait for nuki to be discovered
@@ -74,6 +75,8 @@ impl NukiInner {
 
         // connect to the device
         p.connect().await?;
+        log::info!("Connected");
+        log::debug!("Negotiated MTU: {}", p.mtu());
 
         // discover services and characteristics
         p.discover_services().await?;
@@ -110,21 +113,27 @@ impl NukiInner {
         let mut buf = Vec::new();
         while let Some(n) = self.stream.next().await {
             if n.uuid != uuid {
-                log::debug!("Ignored notification: {:?}", n);
+                log::warn!("Ignored data on unexpected characteristic {}", n.uuid);
                 continue;
             }
+            log::trace!("Received: {:02x?}", n.value);
             buf.extend_from_slice(&n.value);
             if is_complete(&buf)? {
                 return Ok(buf);
             }
-            log::debug!("Partial message, {} bytes so far", buf.len());
+            log::debug!(
+                "Message incomplete after {} bytes, waiting for more",
+                buf.len()
+            );
         }
         bail!("Unexpected stream end");
     }
 }
 impl NukiUnpaired {
     async fn send<REP: message::Decode, REQ: message::Encode>(&mut self, r: &REQ) -> Result<REP> {
+        log::debug!("-> {r:?}");
         let buf = message::encode(r);
+        log::trace!("Sending: {buf:02x?}");
         self.inner
             .p
             .write(&self.inner.keyturner_pairing, &buf, WriteType::WithResponse)
@@ -134,6 +143,7 @@ impl NukiUnpaired {
             .receive_message(self.inner.keyturner_pairing.uuid, message::plain_complete)
             .await?;
         let reply = message::decode(&data)?;
+        log::debug!("<- {reply:?}");
         Ok(reply)
     }
 
@@ -143,6 +153,7 @@ impl NukiUnpaired {
     }
 
     async fn pair(mut self) -> Result<Nuki> {
+        log::info!("Pairing");
         let (pubkey, privkey) = crypto::gen_keypair();
 
         let req = message::RequestData {
@@ -219,6 +230,7 @@ impl NukiUnpaired {
         if resp.status != message::StatusKind::Complete {
             bail!("Unexpected final status: {:?}", resp.status);
         }
+        log::info!("Paired with authorization id {auth_id}");
         Ok(Nuki {
             auth: AuthState {
                 pubkey,
@@ -256,10 +268,13 @@ impl Nuki {
             .receive_message(self.inner.keyturner.uuid, message::encrypted_complete)
             .await?;
         let reply = message::decrypt(&data, self.auth.auth_id, &self.shared_key)?;
+        log::debug!("<- {reply:?}");
         Ok(reply)
     }
     async fn send<REP: message::Decode, REQ: message::Encode>(&mut self, r: &REQ) -> Result<REP> {
+        log::debug!("-> {r:?}");
         let buf = message::encrypt(r, self.auth.auth_id, &self.shared_key);
+        log::trace!("Sending: {buf:02x?}");
         self.inner
             .p
             .write(&self.inner.keyturner, &buf, WriteType::WithResponse)
@@ -275,6 +290,7 @@ impl Nuki {
         Ok(resp)
     }
     pub async fn lock_action(&mut self, action: message::LockActionKind) -> Result<()> {
+        log::info!("Requesting lock action {action:?}");
         let req = message::RequestData {
             command: CommandId::Challenge,
         };
@@ -300,6 +316,7 @@ impl Nuki {
                 message::LockActionUpdate::Status(s) => status = s,
             }
         }
+        log::info!("Lock action {action:?} completed");
         Ok(())
     }
 }
@@ -310,11 +327,11 @@ async fn wait_for_nuki(central: &Adapter, events: &mut CentralStream) -> Result<
         let btleplug::api::CentralEvent::DeviceDiscovered(id) = event else {
             continue;
         };
-        log::debug!("DeviceDiscovered: {id:?}");
+        log::debug!("Discovered device {id:?}");
         let p = central.peripheral(&id).await?;
         let name = p.properties().await?.and_then(|props| props.local_name);
         if name.as_deref() == Some("Nuki_2E5F0EFC") {
-            log::debug!("Found nuki: {p:?}");
+            log::info!("Found the Smart Lock at {}", p.address());
             return Ok(p);
         }
     }

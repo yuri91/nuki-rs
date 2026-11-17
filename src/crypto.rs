@@ -69,23 +69,19 @@ pub fn get_shared_key(local_priv: &SecretKey, remote_pub: &PublicKey) -> anyhow:
 }
 
 pub fn encrypt(buf: &mut Vec<u8>, message: &[u8], nonce: &Nonce, key: &Key) -> anyhow::Result<()> {
-    log::debug!("encrypting: {:x?}", message);
     let start = buf.len();
     buf.resize(start + message.len() + CRYPTO_SECRETBOX_MACBYTES, 0);
     let ciphertext = &mut buf[start..];
     crypto_secretbox_easy(ciphertext, message, nonce, key)?;
-    log::debug!("encrypted: {:?}", ciphertext);
     Ok(())
 }
 
 pub fn decrypt(ciphertext: &[u8], nonce: &Nonce, key: &Key) -> anyhow::Result<Vec<u8>> {
-    log::debug!("decrypting: {:x?}", ciphertext);
     let len = ciphertext
         .len()
         .checked_sub(CRYPTO_SECRETBOX_MACBYTES)
         .context("Ciphertext too short to hold a MAC")?;
     let mut msg = vec![0; len];
     crypto_secretbox_open_easy(&mut msg, ciphertext, nonce, key)?;
-    log::debug!("decrypted: {:x?}", msg);
     Ok(msg)
 }
