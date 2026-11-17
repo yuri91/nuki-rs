@@ -15,7 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use crate::command;
+use crate::command::CommandId;
 use crate::crypto;
 use crate::message;
 use btleplug::api::Characteristic;
@@ -138,7 +138,7 @@ impl NukiUnpaired {
     async fn pair(mut self) -> Result<Nuki> {
         let (pubkey, privkey) = crypto::gen_keypair();
 
-        let req = message::RequestData::new(command::PUBLIC_KEY);
+        let req = message::RequestData::new(CommandId::PublicKey);
         let reply: message::PublicKey = self.send(&req).await?;
 
         let nuki_pubkey = reply.key;
@@ -240,13 +240,13 @@ impl Nuki {
         self.receive().await
     }
     pub async fn read_keyturner_states(&mut self) -> Result<message::KeyturnerStates> {
-        let req = message::RequestData::new(command::KEYTURNER_STATES);
+        let req = message::RequestData::new(CommandId::KeyturnerStates);
         let resp: message::KeyturnerStates = self.send(&req).await?;
 
         Ok(resp)
     }
     pub async fn lock_action(&mut self, action: message::LockActionKind) -> Result<()> {
-        let req = message::RequestData::new(command::CHALLENGE);
+        let req = message::RequestData::new(CommandId::Challenge);
         let resp: message::Challenge = self.send(&req).await?;
 
         let nonce = resp.nonce;

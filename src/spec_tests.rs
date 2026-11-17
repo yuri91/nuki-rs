@@ -1,7 +1,8 @@
 //! Test vectors from the "Command usage examples" section of the
 //! Nuki Smart Lock Bluetooth API specification (v2.3.1).
 
-use crate::{command, crc, crypto, message};
+use crate::command::CommandId;
+use crate::{crc, crypto, message};
 
 fn hex<const N: usize>(s: &str) -> [u8; N] {
     hex_vec(s).try_into().expect("wrong length")
@@ -22,7 +23,7 @@ const SESSION_SHARED: &str = "217FCB0F18CAF284E9BDEA0B94B83B8D10867ED706BFDEDBD2
 
 #[test]
 fn request_public_key_encoding() {
-    let req = message::RequestData::new(command::PUBLIC_KEY);
+    let req = message::RequestData::new(CommandId::PublicKey);
     assert_eq!(message::encode(&req), hex_vec("0100030027A7"));
 }
 
