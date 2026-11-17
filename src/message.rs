@@ -98,11 +98,11 @@ impl Message for AuthorizationId {
 
 #[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
 #[bw(little)]
-pub struct AuthorizationIdComfirmation {
+pub struct AuthorizationIdConfirmation {
     pub authenticator: [u8; 32],
     pub auth_id: u32,
 }
-impl Message for AuthorizationIdComfirmation {
+impl Message for AuthorizationIdConfirmation {
     const CMD: CommandId = CommandId::AuthorizationIdConfirmation;
 }
 

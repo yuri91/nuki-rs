@@ -189,7 +189,7 @@ impl NukiUnpaired {
         let auth_id_bytes = auth_id.to_le_bytes();
         let authenticator = crypto::h1([&auth_id_bytes[..], &nonce_nuki3[..]], &shared_key);
 
-        let req = message::AuthorizationIdComfirmation {
+        let req = message::AuthorizationIdConfirmation {
             authenticator,
             auth_id,
         };
