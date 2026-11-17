@@ -1,4 +1,4 @@
-/* Nuki-rs: Control a Nuki Smart Lock with the Bluetooth API in Rust.
+/* nuki-smart-lock: Control a Nuki Smart Lock with the Bluetooth API in Rust.
  * Copyright (C) 2022  Yuri Iozzelli <y.iozzelli@gmail.com>
  *
  * This program is free software: you can redistribute it and/or modify
