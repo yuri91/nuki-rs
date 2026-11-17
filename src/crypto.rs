@@ -15,14 +15,16 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use dryoc::classic::crypto_secretbox::{crypto_secretbox_keygen, crypto_secretbox_easy, crypto_secretbox_open_easy};
 use dryoc::classic::crypto_box::{crypto_box_beforenm, crypto_box_keypair};
-use dryoc::hmac::HmacSha256;
+use dryoc::classic::crypto_secretbox::{
+    crypto_secretbox_easy, crypto_secretbox_keygen, crypto_secretbox_open_easy,
+};
 use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
+use dryoc::hmac::HmacSha256;
 use dryoc::types::NewByteArray;
 
-pub use dryoc::classic::crypto_secretbox::{Key, Nonce};
 pub use dryoc::classic::crypto_box::{PublicKey, SecretKey};
+pub use dryoc::classic::crypto_secretbox::{Key, Nonce};
 
 pub fn gen_key() -> Key {
     crypto_secretbox_keygen()
@@ -36,7 +38,7 @@ pub fn gen_keypair() -> (PublicKey, SecretKey) {
     crypto_box_keypair()
 }
 
-pub fn h1<'a>(data: impl IntoIterator<Item=&'a [u8]>, key: &Key) -> [u8; 32] {
+pub fn h1<'a>(data: impl IntoIterator<Item = &'a [u8]>, key: &Key) -> [u8; 32] {
     let mut hmac = HmacSha256::new(key);
     for d in data {
         hmac.update(d);

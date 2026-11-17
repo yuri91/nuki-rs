@@ -129,7 +129,7 @@ pub fn parse(cmd: u16) -> anyhow::Result<CommandId> {
         REMOVE_KEYPAD_CODE => cmd,
         KEYPAD_ACTION => cmd,
         SIMPLE_LOCK_ACTION => cmd,
-        _ => return Err(anyhow::anyhow!("Unknown command: {:x}", cmd)),
+        _ => anyhow::bail!("Unknown command: {cmd:x}"),
     }))
 }
 
@@ -190,6 +190,6 @@ impl std::fmt::Display for CommandId {
             SIMPLE_LOCK_ACTION => "SIMPLE_LOCK_ACTION",
             _ => unreachable!("invalid command value"),
         };
-        write!(f, "{}", id)
+        write!(f, "{id}")
     }
 }

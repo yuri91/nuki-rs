@@ -15,11 +15,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-mod nuki;
 mod command;
-mod message;
 mod crc;
 mod crypto;
+mod message;
+mod nuki;
 #[cfg(test)]
 mod spec_tests;
 

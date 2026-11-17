@@ -15,12 +15,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use anyhow::Result;
+use anyhow::{Result, bail, ensure};
+use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
+use num_enum::{IntoPrimitive, TryFromPrimitive};
+use std::convert::TryInto;
 use std::io::Cursor;
 use std::io::Read;
-use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
-use num_enum::{TryFromPrimitive, IntoPrimitive};
-use std::convert::TryInto;
 
 use crate::command;
 use crate::crc;
@@ -102,9 +102,7 @@ pub struct AuthorizationAuthenticator {
     pub authenticator: [u8; 32],
 }
 impl AuthorizationAuthenticator {
-    pub fn new(
-        authenticator: &[u8; 32],
-    ) -> AuthorizationAuthenticator {
+    pub fn new(authenticator: &[u8; 32]) -> AuthorizationAuthenticator {
         AuthorizationAuthenticator {
             authenticator: *authenticator,
         }
@@ -197,10 +195,7 @@ pub struct AuthorizationIdComfirmation {
     pub auth_id: u32,
 }
 impl AuthorizationIdComfirmation {
-    pub fn new(
-        authenticator: &[u8; 32],
-        auth_id: u32,
-    ) -> AuthorizationIdComfirmation {
+    pub fn new(authenticator: &[u8; 32], auth_id: u32) -> AuthorizationIdComfirmation {
         AuthorizationIdComfirmation {
             authenticator: *authenticator,
             auth_id,
@@ -239,19 +234,11 @@ impl Message for Status {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let status = read_u8(cur)?;
         let status = match status {
-            0 => {
-                StatusKind::Complete
-            }
-            1 => {
-                StatusKind::Accepted
-            }
-            _ => {
-                return Err(anyhow::anyhow!("Invalid status value: {}", status));
-            }
+            0 => StatusKind::Complete,
+            1 => StatusKind::Accepted,
+            _ => bail!("Invalid status value: {status}"),
         };
-        Ok(Status {
-            status
-        })
+        Ok(Status { status })
     }
 }
 
@@ -271,7 +258,6 @@ pub struct KeyturnerStates {
     pub last_lock_action_trigger: Trigger,
     pub last_lock_action_completion_status: u8,
     pub door_sensor_state: DoorSensorState,
-
 }
 #[derive(PartialEq, Eq, Clone, Copy, Debug, TryFromPrimitive)]
 #[repr(u8)]
@@ -449,17 +435,19 @@ fn decode_inner<M: Message>(data: &[u8]) -> Result<M> {
         M::decode(&mut cur)?
     } else if cmd == ErrorReport::CMD {
         let err = ErrorReport::decode(&mut cur)?;
-        return Err(anyhow::anyhow!(
+        bail!(
             "Error report! code: 0x{:x?}, cmd: {}",
             err.error_code,
             err.command
-        ));
+        );
     } else {
-        return Err(anyhow::anyhow!("Unexpected command: {}", cmd));
+        bail!("Unexpected command: {cmd}");
     };
-    if cur.position() as usize != data.len() {
-        return Err(anyhow::anyhow!("Unexpected extra bytes: {:x?}", remaining_slice(&cur)));
-    }
+    ensure!(
+        cur.position() as usize == data.len(),
+        "Unexpected extra bytes: {:x?}",
+        remaining_slice(&cur)
+    );
     Ok(msg)
 }
 
@@ -491,7 +479,7 @@ pub fn encrypt<M: Message>(msg: &M, auth_id: u32, key: &crypto::Key) -> Vec<u8> 
     payload.extend_from_slice(&auth_id.to_le_bytes());
     let len = (plain.len() + CRYPTO_SECRETBOX_MACBYTES) as u16;
     payload.extend_from_slice(&len.to_le_bytes());
-    crypto::encrypt(&mut payload, &plain, &nonce, &key).unwrap();
+    crypto::encrypt(&mut payload, &plain, &nonce, key).unwrap();
     payload
 }
 
@@ -503,24 +491,20 @@ pub fn decrypt<M: Message>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     let auth_id = read_u32(&mut cur)?;
     let len = read_u16(&mut cur)? as usize;
     let encrypted = remaining_slice(&cur);
-    if len != encrypted.len() {
-        return Err(anyhow::anyhow!(
-            "Inconsistent length! outer: {}, inner: {}",
-            len,
-            encrypted.len()
-        ));
-    }
+    ensure!(
+        len == encrypted.len(),
+        "Inconsistent length! outer: {}, inner: {}",
+        len,
+        encrypted.len()
+    );
     let plain = crypto::decrypt(encrypted, &nonce, key)?;
     let data = crc::unwrap(&plain)?;
     let mut cur = Cursor::new(data);
     let auth_id_inner = read_u32(&mut cur)?;
-    if auth_id_inner != auth_id {
-        return Err(anyhow::anyhow!(
-            "Inconsistent auth_id! outer: {}, inner: {}",
-            auth_id,
-            auth_id_inner
-        ));
-    }
+    ensure!(
+        auth_id_inner == auth_id,
+        "Inconsistent auth_id! outer: {auth_id}, inner: {auth_id_inner}"
+    );
     let m = decode_inner(remaining_slice(&cur))?;
     Ok(m)
 }

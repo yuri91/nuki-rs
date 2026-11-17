@@ -1,14 +1,14 @@
 [package]
 name = "nuki-smart-lock"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "Control a Nuki Smart Lock with the Bluetooth API in Rust"
 license = "AGPL-3.0-only"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-anyhow = { version = "1.0.104", features = ["backtrace"] }
+anyhow = "1.0.104"
 btleplug = "0.13.5"
 crc = "3.4.0"
 dryoc = "2.0.1"
@@ -18,5 +18,5 @@ log = "0.4.35"
 num_enum = "0.7.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["macros"] }
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
 uuid = "1.29.3"

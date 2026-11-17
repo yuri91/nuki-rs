@@ -7,7 +7,7 @@ fn hex<const N: usize>(s: &str) -> [u8; N] {
     hex_vec(s).try_into().expect("wrong length")
 }
 fn hex_vec(s: &str) -> Vec<u8> {
-    assert!(s.len() % 2 == 0);
+    assert!(s.len().is_multiple_of(2));
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
@@ -36,7 +36,10 @@ fn public_key_decoding() {
 #[test]
 fn public_key_encoding() {
     let msg = message::PublicKey::new(hex(CL_PUBLIC));
-    assert_eq!(message::encode(&msg), hex_vec(&format!("0300{CL_PUBLIC}5694")));
+    assert_eq!(
+        message::encode(&msg),
+        hex_vec(&format!("0300{CL_PUBLIC}5694"))
+    );
 }
 
 #[test]
@@ -47,8 +50,7 @@ fn shared_key_derivation() {
 
 #[test]
 fn authorization_authenticator() {
-    let nonce: [u8; 32] =
-        hex("CC5F15190127A3B27D87160AE50D459B1530A50DD93E9D0C3DB05A6CFAA5D64A");
+    let nonce: [u8; 32] = hex("CC5F15190127A3B27D87160AE50D459B1530A50DD93E9D0C3DB05A6CFAA5D64A");
     let cl_public: [u8; 32] = hex(CL_PUBLIC);
     let sl_public: [u8; 32] = hex(SL_PUBLIC);
     let auth = crypto::h1(

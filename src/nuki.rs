@@ -14,22 +14,19 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
- 
+
 use crate::command;
-use crate::message;
 use crate::crypto;
-use btleplug::api::{
-    Central, Manager as _, Peripheral as _, ScanFilter, WriteType,
-};
-use btleplug::platform::{Adapter, Manager, Peripheral};
+use crate::message;
 use btleplug::api::Characteristic;
+use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType};
+use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures_util::stream::{Stream, StreamExt};
+use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use uuid::Uuid;
-use std::cell::RefCell;
-use serde::{Serialize, Deserialize};
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 
 type NotificationStream = Pin<Box<dyn Stream<Item = btleplug::api::ValueNotification> + Send>>;
 
@@ -37,14 +34,14 @@ const KEYTURNER_PAIRING_GDIO: Uuid = Uuid::from_bytes([
     0xa9, 0x2e, 0xe1, 0x01, 0x55, 0x01, 0x11, 0xe4, 0x91, 0x6c, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66,
 ]);
 const KEYTURNER_USDIO: Uuid = Uuid::from_bytes([
-    0xa9,0x2e,0xe2,0x02,0x55,0x01,0x11,0xe4,0x91,0x6c,0x08,0x00,0x20,0x0c,0x9a,0x66,
+    0xa9, 0x2e, 0xe2, 0x02, 0x55, 0x01, 0x11, 0xe4, 0x91, 0x6c, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66,
 ]);
 
 const APP_ID: u32 = 0xc0febabeu32;
 
 struct NukiInner {
     p: Peripheral,
-    stream: RefCell<NotificationStream>,
+    stream: NotificationStream,
     keyturner_pairing: Characteristic,
     keyturner: Characteristic,
 }
@@ -70,9 +67,7 @@ impl NukiInner {
 
         // get the first bluetooth adapter
         let adapters = manager.adapters().await?;
-        let central = adapters
-            .into_iter().next()
-            .ok_or_else(|| anyhow::anyhow!("cannot find adapter"))?;
+        let central = adapters.into_iter().next().context("cannot find adapter")?;
 
         let mut events = central.events().await?;
         // start scanning for devices
@@ -92,16 +87,16 @@ impl NukiInner {
         let keyturner_pairing = chars
             .iter()
             .find(|c| c.uuid == KEYTURNER_PAIRING_GDIO)
-            .ok_or_else(|| anyhow::anyhow!("cannot find Keyturner Pairing Service GDIO"))?
+            .context("cannot find Keyturner Pairing Service GDIO")?
             .clone();
         p.subscribe(&keyturner_pairing).await?;
         let keyturner = chars
             .iter()
             .find(|c| c.uuid == KEYTURNER_USDIO)
-            .ok_or_else(|| anyhow::anyhow!("cannot find Keyturner Service USDIO"))?
+            .context("cannot find Keyturner Service USDIO")?
             .clone();
         p.subscribe(&keyturner).await?;
-        let stream = RefCell::new(p.notifications().await?);
+        let stream = p.notifications().await?;
         Ok(NukiInner {
             p,
             stream,
@@ -109,39 +104,39 @@ impl NukiInner {
             keyturner,
         })
     }
-    async fn wait_for_notification(
-        &self,
-        char: &Characteristic,
-    ) -> anyhow::Result<Vec<u8>> {
-        let mut stream = self.stream.borrow_mut();
-        while let Some(n) = stream.next().await {
-            if n.uuid == char.uuid {
+    async fn wait_for_notification(&mut self, uuid: Uuid) -> Result<Vec<u8>> {
+        while let Some(n) = self.stream.next().await {
+            if n.uuid == uuid {
                 return Ok(n.value);
             } else {
                 log::debug!("Ignored notification: {:?}", n);
             }
         }
-        return Err(anyhow::anyhow!("Unexpected stream end"));
+        bail!("Unexpected stream end");
     }
 }
 impl NukiUnpaired {
-    async fn send<REP: message::Message, REQ: message::Message>(&self, r: &REQ) -> Result<REP> {
+    async fn send<REP: message::Message, REQ: message::Message>(&mut self, r: &REQ) -> Result<REP> {
         let buf = message::encode(r);
-        self.inner.p.write(&self.inner.keyturner_pairing, &buf, WriteType::WithResponse).await?;
-        let data = self.inner.wait_for_notification(&self.inner.keyturner_pairing).await?;
+        self.inner
+            .p
+            .write(&self.inner.keyturner_pairing, &buf, WriteType::WithResponse)
+            .await?;
+        let data = self
+            .inner
+            .wait_for_notification(self.inner.keyturner_pairing.uuid)
+            .await?;
         let reply = message::decode(&data)?;
         Ok(reply)
     }
 
     async fn new() -> Result<NukiUnpaired> {
         let inner = NukiInner::new().await?;
-        Ok(NukiUnpaired {
-            inner
-        })
+        Ok(NukiUnpaired { inner })
     }
 
-    async fn pair(self) -> Result<Nuki> {
-        let (pubkey, privkey) = crypto::gen_keypair(); 
+    async fn pair(mut self) -> Result<Nuki> {
+        let (pubkey, privkey) = crypto::gen_keypair();
 
         let req = message::RequestData::new(command::PUBLIC_KEY);
         let reply: message::PublicKey = self.send(&req).await?;
@@ -153,7 +148,10 @@ impl NukiUnpaired {
         let resp: message::Challenge = self.send(&req).await?;
 
         let nonce_nuki = resp.nonce;
-        let authenticator = crypto::h1([&pubkey[..], &nuki_pubkey[..], &nonce_nuki[..]], &shared_key);
+        let authenticator = crypto::h1(
+            [&pubkey[..], &nuki_pubkey[..], &nonce_nuki[..]],
+            &shared_key,
+        );
 
         let req = message::AuthorizationAuthenticator::new(&authenticator);
         let resp: message::Challenge = self.send(&req).await?;
@@ -166,9 +164,19 @@ impl NukiUnpaired {
         name_bytes[0..name.len()].copy_from_slice(name);
         let nonce = crypto::gen_key();
         let nonce_nuki2 = resp.nonce;
-        let authenticator = crypto::h1([&[id_type], &app_id_bytes[..], &name_bytes[..], &nonce[..], &nonce_nuki2[..]], &shared_key);
+        let authenticator = crypto::h1(
+            [
+                &[id_type],
+                &app_id_bytes[..],
+                &name_bytes[..],
+                &nonce[..],
+                &nonce_nuki2[..],
+            ],
+            &shared_key,
+        );
 
-        let req = message::AuthorizationData::new(&authenticator, id_type, app_id, &name_bytes, &nonce);
+        let req =
+            message::AuthorizationData::new(&authenticator, id_type, app_id, &name_bytes, &nonce);
         let resp: message::AuthorizationId = self.send(&req).await?;
 
         // TODO: check authenticator consistency
@@ -182,7 +190,7 @@ impl NukiUnpaired {
         let resp: message::Status = self.send(&req).await?;
 
         if resp.status != message::StatusKind::Complete {
-            return Err(anyhow::anyhow!("Unexpected final status: ACCEPTED"));
+            bail!("Unexpected final status: ACCEPTED");
         }
         Ok(Nuki {
             auth: AuthState {
@@ -208,21 +216,27 @@ impl Nuki {
         Ok(Nuki {
             auth,
             shared_key,
-            inner
+            inner,
         })
     }
     pub fn get_auth(&self) -> AuthState {
         self.auth.clone()
     }
 
-    async fn receive<REP: message::Message>(&self) -> Result<REP> {
-        let data = self.inner.wait_for_notification(&self.inner.keyturner).await?;
+    async fn receive<REP: message::Message>(&mut self) -> Result<REP> {
+        let data = self
+            .inner
+            .wait_for_notification(self.inner.keyturner.uuid)
+            .await?;
         let reply = message::decrypt(&data, &self.shared_key)?;
         Ok(reply)
     }
-    async fn send<REP: message::Message, REQ: message::Message>(&self, r: &REQ) -> Result<REP> {
+    async fn send<REP: message::Message, REQ: message::Message>(&mut self, r: &REQ) -> Result<REP> {
         let buf = message::encrypt(r, self.auth.auth_id, &self.shared_key);
-        self.inner.p.write(&self.inner.keyturner, &buf, WriteType::WithResponse).await?;
+        self.inner
+            .p
+            .write(&self.inner.keyturner, &buf, WriteType::WithResponse)
+            .await?;
         self.receive().await
     }
     pub async fn read_keyturner_states(&mut self) -> Result<message::KeyturnerStates> {
@@ -239,47 +253,40 @@ impl Nuki {
         let req = message::LockAction::new(action, APP_ID, 0, None, &nonce);
         let resp: message::Status = self.send(&req).await?;
         if resp.status != message::StatusKind::Accepted {
-            anyhow::bail!("Unexpected return status: {:?}", resp.status);
+            bail!("Unexpected return status: {:?}", resp.status);
         }
 
         let resp: message::KeyturnerStates = self.receive().await?;
         if resp.lock_state != message::LockState::Unlocking {
-            anyhow::bail!("Unexpected lock state: {:?}", resp.lock_state);
+            bail!("Unexpected lock state: {:?}", resp.lock_state);
         }
 
         let resp: message::KeyturnerStates = self.receive().await?;
         if resp.lock_state != message::LockState::Unlocked {
-            anyhow::bail!("Unexpected lock state: {:?}", resp.lock_state);
+            bail!("Unexpected lock state: {:?}", resp.lock_state);
         }
 
         let resp: message::Status = self.send(&req).await?;
         if resp.status != message::StatusKind::Complete {
-            anyhow::bail!("Unexpected return status: {:?}", resp.status);
+            bail!("Unexpected return status: {:?}", resp.status);
         }
         Ok(())
     }
 }
 
-type CentralStream =Pin<Box<dyn Stream<Item = btleplug::api::CentralEvent> + Send>>;
+type CentralStream = Pin<Box<dyn Stream<Item = btleplug::api::CentralEvent> + Send>>;
 async fn wait_for_nuki(central: &Adapter, events: &mut CentralStream) -> Result<Peripheral> {
     while let Some(event) = events.next().await {
-        match event {
-            btleplug::api::CentralEvent::DeviceDiscovered(id) => {
-                log::debug!("DeviceDiscovered: {:?}", id);
-                let p = central.peripheral(&id).await?;
-                if let Some(name) = p.properties()
-                    .await?
-                    .map(|props| props.local_name)
-                    .flatten()
-                {
-                    if name == "Nuki_2E5F0EFC" {
-                        log::debug!("Found nuki: {:?}", p);
-                        return Ok(p);
-                    }
-                }
-            }
-            _ => {}
+        let btleplug::api::CentralEvent::DeviceDiscovered(id) = event else {
+            continue;
+        };
+        log::debug!("DeviceDiscovered: {id:?}");
+        let p = central.peripheral(&id).await?;
+        let name = p.properties().await?.and_then(|props| props.local_name);
+        if name.as_deref() == Some("Nuki_2E5F0EFC") {
+            log::debug!("Found nuki: {p:?}");
+            return Ok(p);
         }
     }
-    Err(anyhow::anyhow!("Cannot find nuki adapter"))
+    bail!("Cannot find nuki adapter")
 }
