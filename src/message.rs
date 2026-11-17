@@ -28,11 +28,14 @@ use crate::crypto;
 
 pub trait Message: std::fmt::Debug {
     const CMD: CommandId;
-
+}
+/// A message the client can send.
+pub trait Encode: Message {
     fn encode(&self, buf: &mut Vec<u8>);
-    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self>
-    where
-        Self: Sized;
+}
+/// A message the client can receive.
+pub trait Decode: Message + Sized {
+    fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self>;
 }
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -43,10 +46,8 @@ pub struct ErrorReport {
 
 impl Message for ErrorReport {
     const CMD: CommandId = CommandId::ErrorReport;
-
-    fn encode(&self, _buf: &mut Vec<u8>) {
-        unreachable!();
-    }
+}
+impl Decode for ErrorReport {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let error_code = read_u8(cur)? as i8;
         let command = read_u16(cur)?;
@@ -69,10 +70,13 @@ impl PublicKey {
 }
 impl Message for PublicKey {
     const CMD: CommandId = CommandId::PublicKey;
-
+}
+impl Encode for PublicKey {
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(&self.key);
     }
+}
+impl Decode for PublicKey {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let mut key = [0u8; 32];
         cur.read_exact(&mut key)?;
@@ -86,10 +90,8 @@ pub struct Challenge {
 }
 impl Message for Challenge {
     const CMD: CommandId = CommandId::Challenge;
-
-    fn encode(&self, _buf: &mut Vec<u8>) {
-        unreachable!();
-    }
+}
+impl Decode for Challenge {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let mut nonce = [0u8; 32];
         cur.read_exact(&mut nonce)?;
@@ -110,12 +112,10 @@ impl AuthorizationAuthenticator {
 }
 impl Message for AuthorizationAuthenticator {
     const CMD: CommandId = CommandId::AuthorizationAuthenticator;
-
+}
+impl Encode for AuthorizationAuthenticator {
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(&self.authenticator);
-    }
-    fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        unreachable!();
     }
 }
 
@@ -146,16 +146,14 @@ impl AuthorizationData {
 }
 impl Message for AuthorizationData {
     const CMD: CommandId = CommandId::AuthorizationData;
-
+}
+impl Encode for AuthorizationData {
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(&self.authenticator);
         buf.push(self.id_type);
         buf.extend_from_slice(&self.app_id.to_le_bytes());
         buf.extend_from_slice(&self.name);
         buf.extend_from_slice(&self.nonce);
-    }
-    fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        unreachable!();
     }
 }
 
@@ -168,10 +166,8 @@ pub struct AuthorizationId {
 }
 impl Message for AuthorizationId {
     const CMD: CommandId = CommandId::AuthorizationId;
-
-    fn encode(&self, _buf: &mut Vec<u8>) {
-        unreachable!();
-    }
+}
+impl Decode for AuthorizationId {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let mut authenticator = [0; 32];
         let mut uuid = [0; 16];
@@ -204,13 +200,11 @@ impl AuthorizationIdComfirmation {
 }
 impl Message for AuthorizationIdComfirmation {
     const CMD: CommandId = CommandId::AuthorizationIdConfirmation;
-
+}
+impl Encode for AuthorizationIdComfirmation {
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(&self.authenticator);
         buf.extend_from_slice(&self.auth_id.to_le_bytes());
-    }
-    fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        unreachable!();
     }
 }
 
@@ -227,10 +221,8 @@ pub enum StatusKind {
 
 impl Message for Status {
     const CMD: CommandId = CommandId::Status;
-
-    fn encode(&self, _buf: &mut Vec<u8>) {
-        unreachable!();
-    }
+}
+impl Decode for Status {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let status = read_u8(cur)?;
         let status = match status {
@@ -305,10 +297,8 @@ pub enum DoorSensorState {
 
 impl Message for KeyturnerStates {
     const CMD: CommandId = CommandId::KeyturnerStates;
-
-    fn encode(&self, _buf: &mut Vec<u8>) {
-        unreachable!();
-    }
+}
+impl Decode for KeyturnerStates {
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let nuki_state = read_u8(cur)?.try_into()?;
         let lock_state = read_u8(cur)?.try_into()?;
@@ -391,7 +381,8 @@ impl LockAction {
 }
 impl Message for LockAction {
     const CMD: CommandId = CommandId::LockAction;
-
+}
+impl Encode for LockAction {
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.push(self.lock_action.into());
         buf.extend_from_slice(&self.app_id.to_le_bytes());
@@ -400,9 +391,6 @@ impl Message for LockAction {
             buf.extend_from_slice(name_suffix);
         }
         buf.extend_from_slice(&self.nonce);
-    }
-    fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        unreachable!();
     }
 }
 
@@ -417,16 +405,14 @@ impl RequestData {
 }
 impl Message for RequestData {
     const CMD: CommandId = CommandId::RequestData;
-
+}
+impl Encode for RequestData {
     fn encode(&self, buf: &mut Vec<u8>) {
         buf.extend_from_slice(&u16::from(self.command).to_le_bytes());
     }
-    fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        unreachable!();
-    }
 }
 
-fn decode_inner<M: Message>(data: &[u8]) -> Result<M> {
+fn decode_inner<M: Decode>(data: &[u8]) -> Result<M> {
     log::debug!("decode_inner: {:x?}", data);
     let mut cur = Cursor::new(data);
     let cmd = read_u16(&mut cur)?;
@@ -451,24 +437,24 @@ fn decode_inner<M: Message>(data: &[u8]) -> Result<M> {
     Ok(msg)
 }
 
-pub fn decode<M: Message>(payload: &[u8]) -> Result<M> {
+pub fn decode<M: Decode>(payload: &[u8]) -> Result<M> {
     let data = crc::unwrap(payload)?;
     decode_inner(data)
 }
 
-fn encode_inner<M: Message>(m: &M, buf: &mut Vec<u8>) {
+fn encode_inner<M: Encode>(m: &M, buf: &mut Vec<u8>) {
     buf.extend_from_slice(&u16::from(M::CMD).to_le_bytes());
     m.encode(buf);
 }
 
-pub fn encode<M: Message>(m: &M) -> Vec<u8> {
+pub fn encode<M: Encode>(m: &M) -> Vec<u8> {
     let mut buf = Vec::new();
     encode_inner(m, &mut buf);
     crc::wrap(&mut buf);
     buf
 }
 
-pub fn encrypt<M: Message>(msg: &M, auth_id: u32, key: &crypto::Key) -> Vec<u8> {
+pub fn encrypt<M: Encode>(msg: &M, auth_id: u32, key: &crypto::Key) -> Vec<u8> {
     let mut plain = Vec::new();
     plain.extend_from_slice(&auth_id.to_le_bytes());
     encode_inner(msg, &mut plain);
@@ -483,7 +469,7 @@ pub fn encrypt<M: Message>(msg: &M, auth_id: u32, key: &crypto::Key) -> Vec<u8> 
     payload
 }
 
-pub fn decrypt<M: Message>(payload: &[u8], key: &crypto::Key) -> Result<M> {
+pub fn decrypt<M: Decode>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     log::debug!("decrypting: {:x?}", payload);
     let mut cur = Cursor::new(payload);
     let mut nonce: crypto::Nonce = [0; 24];

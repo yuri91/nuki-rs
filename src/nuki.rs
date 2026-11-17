@@ -116,7 +116,7 @@ impl NukiInner {
     }
 }
 impl NukiUnpaired {
-    async fn send<REP: message::Message, REQ: message::Message>(&mut self, r: &REQ) -> Result<REP> {
+    async fn send<REP: message::Decode, REQ: message::Encode>(&mut self, r: &REQ) -> Result<REP> {
         let buf = message::encode(r);
         self.inner
             .p
@@ -223,7 +223,7 @@ impl Nuki {
         self.auth.clone()
     }
 
-    async fn receive<REP: message::Message>(&mut self) -> Result<REP> {
+    async fn receive<REP: message::Decode>(&mut self) -> Result<REP> {
         let data = self
             .inner
             .wait_for_notification(self.inner.keyturner.uuid)
@@ -231,7 +231,7 @@ impl Nuki {
         let reply = message::decrypt(&data, &self.shared_key)?;
         Ok(reply)
     }
-    async fn send<REP: message::Message, REQ: message::Message>(&mut self, r: &REQ) -> Result<REP> {
+    async fn send<REP: message::Decode, REQ: message::Encode>(&mut self, r: &REQ) -> Result<REP> {
         let buf = message::encrypt(r, self.auth.auth_id, &self.shared_key);
         self.inner
             .p
