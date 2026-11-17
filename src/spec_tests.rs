@@ -3,6 +3,7 @@
 
 use crate::command::CommandId;
 use crate::{crc, crypto, message};
+use anyhow::Result;
 
 fn hex<const N: usize>(s: &str) -> [u8; N] {
     hex_vec(s).try_into().expect("wrong length")
@@ -130,7 +131,8 @@ fn keyturner_states_decoding() {
         "3C00",           // UTC+60
         "C9",             // battery: critical, not charging, 100%
         "050001020002",   // config count, lock'n'go, last action/trigger/status, door closed
-        "000000000000",   // trailing bytes
+        "0102",           // night mode active, accessory battery state
+        "0BC400",         // remote access status, BLE strength, WiFi strength
     ));
     let msg: message::KeyturnerStates = message::decode(&payload).unwrap();
     assert_eq!(msg.nuki_state, message::NukiState::DoorMode);
@@ -145,6 +147,32 @@ fn keyturner_states_decoding() {
     assert_eq!(msg.last_lock_action, 1);
     assert_eq!(msg.last_lock_action_trigger, message::Trigger::Button);
     assert_eq!(msg.door_sensor_state, message::DoorSensorState::DoorClosed);
+    assert_eq!(msg.nightmode_active, Some(1));
+    assert_eq!(msg.accessory_battery_state, Some(2));
+    assert_eq!(msg.remote_access_status, Some(0x0b));
+    assert_eq!(msg.ble_connection_strength, Some(-60));
+    assert_eq!(msg.wifi_connection_strength, Some(0));
+    assert_eq!(msg.wifi_connection_status, None);
+    assert_eq!(msg.thread_connection_status, None);
+}
+
+/// A keyturner states message up to the door sensor state, plus `tail`.
+fn keyturner_states(door_sensor: &str, tail: &str) -> Result<message::KeyturnerStates> {
+    let core = "0C00020300E0070307080F1E3C00C90500010200";
+    message::decode(&with_crc(&format!("{core}{door_sensor}{tail}")))
+}
+
+#[test]
+fn keyturner_states_lengths() {
+    // Older firmware stops right after the door sensor state.
+    let msg = keyturner_states("02", "").unwrap();
+    assert_eq!(msg.nightmode_active, None);
+    // 4th generation locks send all eight trailing fields.
+    let msg = keyturner_states("02", "0100000000000003").unwrap();
+    assert_eq!(msg.thread_connection_status, Some(3));
+    // Anything a future firmware appends is ignored.
+    let msg = keyturner_states("02", "0100000000000003AABB").unwrap();
+    assert_eq!(msg.thread_connection_status, Some(3));
 }
 
 #[test]

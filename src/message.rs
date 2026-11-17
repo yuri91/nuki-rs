@@ -16,6 +16,7 @@
  */
 
 use anyhow::{Context, Result, bail, ensure};
+use binrw::helpers::until_eof;
 use binrw::io::{Cursor, NoSeek};
 use binrw::{BinRead, BinWrite, binread};
 use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
@@ -147,14 +148,27 @@ pub struct KeyturnerStates {
     pub last_lock_action_completion_status: u8,
     pub door_sensor_state: DoorSensorState,
 
-    // night mode flag. NOTE: Seems incorrect!
-    #[br(temp)]
-    _nightmode: u16,
-    #[br(temp)]
-    _accessory_battery_state: u8,
-    // Next 3 bytes are not documented
-    #[br(temp)]
-    _undocumented: [u8; 3],
+    // The remaining fields were added over time, so how many of them are
+    // present depends on the lock generation and its firmware.
+    #[br(try)]
+    pub nightmode_active: Option<u8>,
+    #[br(try)]
+    pub accessory_battery_state: Option<u8>,
+    #[br(try)]
+    pub remote_access_status: Option<u8>,
+    #[br(try)]
+    pub ble_connection_strength: Option<i8>,
+    #[br(try)]
+    pub wifi_connection_strength: Option<i8>,
+    #[br(try)]
+    pub wifi_connection_status: Option<u8>,
+    #[br(try)]
+    pub mqtt_connection_status: Option<u8>,
+    #[br(try)]
+    pub thread_connection_status: Option<u8>,
+    // Tolerate fields newer than this implementation.
+    #[br(temp, parse_with = until_eof)]
+    _unknown: Vec<u8>,
 }
 #[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
 #[br(repr = u8)]
