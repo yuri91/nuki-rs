@@ -20,10 +20,12 @@ mod command;
 mod message;
 mod crc;
 mod crypto;
+#[cfg(test)]
+mod spec_tests;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    pretty_env_logger::init();
+    env_logger::init();
     let mut nuki = if let Ok(auth) = std::fs::read_to_string("auth.json") {
         println!("already authenticated");
         let auth = serde_json::from_str(&auth)?;

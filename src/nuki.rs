@@ -23,11 +23,10 @@ use btleplug::api::{
 };
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use btleplug::api::Characteristic;
-use futures::stream::{Stream, StreamExt};
+use futures_util::stream::{Stream, StreamExt};
 use std::pin::Pin;
 use uuid::Uuid;
 use std::cell::RefCell;
-use byteorder::{LittleEndian, WriteBytesExt};
 use serde::{Serialize, Deserialize};
 
 use anyhow::Result;
@@ -161,8 +160,7 @@ impl NukiUnpaired {
 
         let id_type = 0u8;
         let app_id = APP_ID;
-        let mut app_id_bytes = Vec::new();
-        app_id_bytes.write_u32::<LittleEndian>(app_id).unwrap();
+        let app_id_bytes = app_id.to_le_bytes();
         let name = b"rustynuke";
         let mut name_bytes = [0u8; 32];
         name_bytes[0..name.len()].copy_from_slice(name);
@@ -177,8 +175,7 @@ impl NukiUnpaired {
         let auth_id = resp.auth_id;
 
         let nonce_nuki3 = resp.nonce;
-        let mut auth_id_bytes = Vec::new();
-        auth_id_bytes.write_u32::<LittleEndian>(auth_id).unwrap();
+        let auth_id_bytes = auth_id.to_le_bytes();
         let authenticator = crypto::h1([&auth_id_bytes[..], &nonce_nuki3[..]], &shared_key);
 
         let req = message::AuthorizationIdComfirmation::new(&authenticator, auth_id);

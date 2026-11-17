@@ -16,11 +16,8 @@
  */
 
 use anyhow::Result;
-use byteorder::WriteBytesExt;
-use byteorder::{LittleEndian, ReadBytesExt};
 use std::io::Cursor;
 use std::io::Read;
-use std::io::Write;
 use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
 use num_enum::{TryFromPrimitive, IntoPrimitive};
 use std::convert::TryInto;
@@ -51,8 +48,8 @@ impl Message for ErrorReport {
         unreachable!();
     }
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let error_code = cur.read_i8()?;
-        let command = cur.read_u16::<LittleEndian>()?;
+        let error_code = read_u8(cur)? as i8;
+        let command = read_u16(cur)?;
         let command = command::parse(command)?;
         Ok(ErrorReport {
             error_code,
@@ -74,7 +71,7 @@ impl Message for PublicKey {
     const CMD: command::CommandId = command::PUBLIC_KEY;
 
     fn encode(&self, buf: &mut Vec<u8>) {
-        buf.write(&self.key).unwrap();
+        buf.extend_from_slice(&self.key);
     }
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
         let mut key = [0u8; 32];
@@ -117,7 +114,7 @@ impl Message for AuthorizationAuthenticator {
     const CMD: command::CommandId = command::AUTHORIZATION_AUTHENTICATOR;
 
     fn encode(&self, buf: &mut Vec<u8>) {
-        buf.write_all(&self.authenticator).unwrap();
+        buf.extend_from_slice(&self.authenticator);
     }
     fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
         unreachable!();
@@ -153,11 +150,11 @@ impl Message for AuthorizationData {
     const CMD: command::CommandId = command::AUTHORIZATION_DATA;
 
     fn encode(&self, buf: &mut Vec<u8>) {
-        buf.write_all(&self.authenticator).unwrap();
-        buf.write_u8(self.id_type).unwrap();
-        buf.write_u32::<LittleEndian>(self.app_id).unwrap();
-        buf.write_all(&self.name).unwrap();
-        buf.write_all(&self.nonce).unwrap();
+        buf.extend_from_slice(&self.authenticator);
+        buf.push(self.id_type);
+        buf.extend_from_slice(&self.app_id.to_le_bytes());
+        buf.extend_from_slice(&self.name);
+        buf.extend_from_slice(&self.nonce);
     }
     fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
         unreachable!();
@@ -182,7 +179,7 @@ impl Message for AuthorizationId {
         let mut uuid = [0; 16];
         let mut nonce = [0; 32];
         cur.read_exact(&mut authenticator)?;
-        let auth_id = cur.read_u32::<LittleEndian>()?;
+        let auth_id = read_u32(cur)?;
         cur.read_exact(&mut uuid)?;
         cur.read_exact(&mut nonce)?;
         Ok(AuthorizationId {
@@ -214,8 +211,8 @@ impl Message for AuthorizationIdComfirmation {
     const CMD: command::CommandId = command::AUTHORIZATION_ID_CONFIRMATION;
 
     fn encode(&self, buf: &mut Vec<u8>) {
-        buf.write_all(&self.authenticator).unwrap();
-        buf.write_u32::<LittleEndian>(self.auth_id).unwrap();
+        buf.extend_from_slice(&self.authenticator);
+        buf.extend_from_slice(&self.auth_id.to_le_bytes());
     }
     fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
         unreachable!();
@@ -240,7 +237,7 @@ impl Message for Status {
         unreachable!();
     }
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let status = cur.read_u8()?;
+        let status = read_u8(cur)?;
         let status = match status {
             0 => {
                 StatusKind::Complete
@@ -327,28 +324,28 @@ impl Message for KeyturnerStates {
         unreachable!();
     }
     fn decode(cur: &mut Cursor<&[u8]>) -> Result<Self> {
-        let nuki_state = cur.read_u8()?.try_into()?;
-        let lock_state = cur.read_u8()?.try_into()?;
-        let trigger = cur.read_u8()?.try_into()?;
+        let nuki_state = read_u8(cur)?.try_into()?;
+        let lock_state = read_u8(cur)?.try_into()?;
+        let trigger = read_u8(cur)?.try_into()?;
         let mut current_time = [0; 7];
         cur.read_exact(&mut current_time)?;
-        let timezone_offset = cur.read_i16::<LittleEndian>()?;
-        let critical_battery_state = cur.read_u8()?;
+        let timezone_offset = read_i16(cur)?;
+        let critical_battery_state = read_u8(cur)?;
         let battery_critical = (critical_battery_state & 0x01) == 0x01;
         let battery_charging = (critical_battery_state & 0x02) == 0x02;
         let battery_percentage = (critical_battery_state & 0xfc) >> 1;
-        let config_update_count = cur.read_u8()?;
-        let lock_n_go_timer = cur.read_u8()?;
-        let last_lock_action = cur.read_u8()?;
-        let last_lock_action_trigger = cur.read_u8()?.try_into()?;
-        let last_lock_action_completion_status = cur.read_u8()?;
-        let door_sensor_state = cur.read_u8()?.try_into()?;
-        cur.read_u16::<LittleEndian>()?; // night mode flag. NOTE: Seems incorrect!
-        cur.read_u8()?; // Accessory battery state;
+        let config_update_count = read_u8(cur)?;
+        let lock_n_go_timer = read_u8(cur)?;
+        let last_lock_action = read_u8(cur)?;
+        let last_lock_action_trigger = read_u8(cur)?.try_into()?;
+        let last_lock_action_completion_status = read_u8(cur)?;
+        let door_sensor_state = read_u8(cur)?.try_into()?;
+        read_u16(cur)?; // night mode flag. NOTE: Seems incorrect!
+        read_u8(cur)?; // Accessory battery state;
         // Next 3 bytes are not documented
-        cur.read_u8()?;
-        cur.read_u8()?;
-        cur.read_u8()?;
+        read_u8(cur)?;
+        read_u8(cur)?;
+        read_u8(cur)?;
         Ok(KeyturnerStates {
             nuki_state,
             lock_state,
@@ -410,13 +407,13 @@ impl Message for LockAction {
     const CMD: command::CommandId = command::LOCK_ACTION;
 
     fn encode(&self, buf: &mut Vec<u8>) {
-        buf.write_u8(self.lock_action.into()).unwrap();
-        buf.write_u32::<LittleEndian>(self.app_id).unwrap();
-        buf.write_u8(self.flags).unwrap();
+        buf.push(self.lock_action.into());
+        buf.extend_from_slice(&self.app_id.to_le_bytes());
+        buf.push(self.flags);
         if let Some(name_suffix) = &self.name_suffix {
-            buf.write_all(name_suffix).unwrap();
+            buf.extend_from_slice(name_suffix);
         }
-        buf.write_all(&self.nonce).unwrap();
+        buf.extend_from_slice(&self.nonce);
     }
     fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
         unreachable!();
@@ -436,7 +433,7 @@ impl Message for RequestData {
     const CMD: command::CommandId = command::REQUEST_DATA;
 
     fn encode(&self, buf: &mut Vec<u8>) {
-        buf.write_u16::<LittleEndian>(self.command.value()).unwrap();
+        buf.extend_from_slice(&self.command.value().to_le_bytes());
     }
     fn decode(_cur: &mut Cursor<&[u8]>) -> Result<Self> {
         unreachable!();
@@ -446,7 +443,7 @@ impl Message for RequestData {
 fn decode_inner<M: Message>(data: &[u8]) -> Result<M> {
     log::debug!("decode_inner: {:x?}", data);
     let mut cur = Cursor::new(data);
-    let cmd = cur.read_u16::<LittleEndian>()?;
+    let cmd = read_u16(&mut cur)?;
     let cmd = command::parse(cmd)?;
     let msg = if cmd == M::CMD {
         M::decode(&mut cur)?
@@ -472,7 +469,7 @@ pub fn decode<M: Message>(payload: &[u8]) -> Result<M> {
 }
 
 fn encode_inner<M: Message>(m: &M, buf: &mut Vec<u8>) {
-    buf.write_u16::<LittleEndian>(M::CMD.value()).unwrap();
+    buf.extend_from_slice(&M::CMD.value().to_le_bytes());
     m.encode(buf);
 }
 
@@ -485,16 +482,15 @@ pub fn encode<M: Message>(m: &M) -> Vec<u8> {
 
 pub fn encrypt<M: Message>(msg: &M, auth_id: u32, key: &crypto::Key) -> Vec<u8> {
     let mut plain = Vec::new();
-    plain.write_u32::<LittleEndian>(auth_id).unwrap();
+    plain.extend_from_slice(&auth_id.to_le_bytes());
     encode_inner(msg, &mut plain);
     crc::wrap(&mut plain);
     let nonce = crypto::gen_nonce();
     let mut payload = Vec::new();
-    payload.write(&nonce).unwrap();
-    payload.write_u32::<LittleEndian>(auth_id).unwrap();
-    payload
-        .write_u16::<LittleEndian>((plain.len() + CRYPTO_SECRETBOX_MACBYTES) as u16)
-        .unwrap();
+    payload.extend_from_slice(&nonce);
+    payload.extend_from_slice(&auth_id.to_le_bytes());
+    let len = (plain.len() + CRYPTO_SECRETBOX_MACBYTES) as u16;
+    payload.extend_from_slice(&len.to_le_bytes());
     crypto::encrypt(&mut payload, &plain, &nonce, &key).unwrap();
     payload
 }
@@ -504,8 +500,8 @@ pub fn decrypt<M: Message>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     let mut cur = Cursor::new(payload);
     let mut nonce: crypto::Nonce = [0; 24];
     cur.read_exact(&mut nonce)?;
-    let auth_id = cur.read_u32::<LittleEndian>()?;
-    let len = cur.read_u16::<LittleEndian>()? as usize;
+    let auth_id = read_u32(&mut cur)?;
+    let len = read_u16(&mut cur)? as usize;
     let encrypted = remaining_slice(&cur);
     if len != encrypted.len() {
         return Err(anyhow::anyhow!(
@@ -517,7 +513,7 @@ pub fn decrypt<M: Message>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     let plain = crypto::decrypt(encrypted, &nonce, key)?;
     let data = crc::unwrap(&plain)?;
     let mut cur = Cursor::new(data);
-    let auth_id_inner = cur.read_u32::<LittleEndian>()?;
+    let auth_id_inner = read_u32(&mut cur)?;
     if auth_id_inner != auth_id {
         return Err(anyhow::anyhow!(
             "Inconsistent auth_id! outer: {}, inner: {}",
@@ -527,6 +523,24 @@ pub fn decrypt<M: Message>(payload: &[u8], key: &crypto::Key) -> Result<M> {
     }
     let m = decode_inner(remaining_slice(&cur))?;
     Ok(m)
+}
+
+fn read_array<const N: usize>(cur: &mut Cursor<&[u8]>) -> Result<[u8; N]> {
+    let mut buf = [0; N];
+    cur.read_exact(&mut buf)?;
+    Ok(buf)
+}
+fn read_u8(cur: &mut Cursor<&[u8]>) -> Result<u8> {
+    Ok(read_array::<1>(cur)?[0])
+}
+fn read_u16(cur: &mut Cursor<&[u8]>) -> Result<u16> {
+    Ok(u16::from_le_bytes(read_array(cur)?))
+}
+fn read_u32(cur: &mut Cursor<&[u8]>) -> Result<u32> {
+    Ok(u32::from_le_bytes(read_array(cur)?))
+}
+fn read_i16(cur: &mut Cursor<&[u8]>) -> Result<i16> {
+    Ok(i16::from_le_bytes(read_array(cur)?))
 }
 
 fn remaining_slice<'a>(cur: &Cursor<&'a [u8]>) -> &'a [u8] {
