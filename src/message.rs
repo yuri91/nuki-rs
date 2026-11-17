@@ -212,6 +212,9 @@ pub enum DoorSensorState {
     DoorOpened = 0x03,
     DoorStateUnknown = 0x04,
     Calibrating = 0x05,
+    Uncalibrated = 0x10,
+    Tampered = 0xf0,
+    Unknown = 0xff,
 }
 impl Message for KeyturnerStates {
     const CMD: CommandId = CommandId::KeyturnerStates;

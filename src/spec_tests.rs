@@ -176,6 +176,20 @@ fn keyturner_states_lengths() {
 }
 
 #[test]
+fn door_sensor_states() {
+    use message::DoorSensorState::*;
+    for (raw, state) in [
+        ("03", DoorOpened),
+        ("10", Uncalibrated),
+        ("F0", Tampered),
+        ("FF", Unknown),
+    ] {
+        assert_eq!(keyturner_states(raw, "").unwrap().door_sensor_state, state);
+    }
+    assert!(keyturner_states("77", "").is_err());
+}
+
+#[test]
 fn decoding_errors() {
     let err = |s: &str| {
         message::decode::<message::Status>(&with_crc(s))
