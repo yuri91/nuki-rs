@@ -217,7 +217,7 @@ impl NukiUnpaired {
         let resp: message::Status = self.send(&req).await?;
 
         if resp.status != message::StatusKind::Complete {
-            bail!("Unexpected final status: ACCEPTED");
+            bail!("Unexpected final status: {:?}", resp.status);
         }
         Ok(Nuki {
             auth: AuthState {
