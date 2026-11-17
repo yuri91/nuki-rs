@@ -15,13 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-mod command;
-mod crc;
-mod crypto;
-mod message;
-mod nuki;
-#[cfg(test)]
-mod spec_tests;
+use nuki_smart_lock::Nuki;
+use nuki_smart_lock::message::LockActionKind;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
@@ -30,10 +25,10 @@ async fn main() -> anyhow::Result<()> {
     let mut nuki = if let Ok(auth) = std::fs::read_to_string("auth.json") {
         log::info!("Using the authorization saved in auth.json");
         let auth = serde_json::from_str(&auth)?;
-        nuki::Nuki::with_auth(auth).await?
+        Nuki::with_auth(auth).await?
     } else {
         log::info!("No auth.json found");
-        let n = nuki::Nuki::pair().await?;
+        let n = Nuki::pair().await?;
         let auth = n.get_auth();
         let dump = serde_json::to_string(&auth)?;
         std::fs::write("auth.json", dump)?;
@@ -41,6 +36,6 @@ async fn main() -> anyhow::Result<()> {
     };
     let states = nuki.read_keyturner_states().await?;
     println!("{:?}", states);
-    nuki.lock_action(message::LockActionKind::Unlock).await?;
+    nuki.lock_action(LockActionKind::Unlock).await?;
     Ok(())
 }
