@@ -49,11 +49,6 @@ impl Message for ErrorReport {
 pub struct PublicKey {
     pub key: crypto::PublicKey,
 }
-impl PublicKey {
-    pub fn new(key: crypto::PublicKey) -> PublicKey {
-        PublicKey { key }
-    }
-}
 impl Message for PublicKey {
     const CMD: CommandId = CommandId::PublicKey;
 }
@@ -72,13 +67,6 @@ impl Message for Challenge {
 pub struct AuthorizationAuthenticator {
     pub authenticator: [u8; 32],
 }
-impl AuthorizationAuthenticator {
-    pub fn new(authenticator: &[u8; 32]) -> AuthorizationAuthenticator {
-        AuthorizationAuthenticator {
-            authenticator: *authenticator,
-        }
-    }
-}
 impl Message for AuthorizationAuthenticator {
     const CMD: CommandId = CommandId::AuthorizationAuthenticator;
 }
@@ -91,23 +79,6 @@ pub struct AuthorizationData {
     pub app_id: u32,
     pub name: [u8; 32],
     pub nonce: [u8; 32],
-}
-impl AuthorizationData {
-    pub fn new(
-        authenticator: &[u8; 32],
-        id_type: u8,
-        app_id: u32,
-        name: &[u8; 32],
-        nonce: &[u8; 32],
-    ) -> AuthorizationData {
-        AuthorizationData {
-            authenticator: *authenticator,
-            id_type,
-            app_id,
-            name: *name,
-            nonce: *nonce,
-        }
-    }
 }
 impl Message for AuthorizationData {
     const CMD: CommandId = CommandId::AuthorizationData;
@@ -130,14 +101,6 @@ impl Message for AuthorizationId {
 pub struct AuthorizationIdComfirmation {
     pub authenticator: [u8; 32],
     pub auth_id: u32,
-}
-impl AuthorizationIdComfirmation {
-    pub fn new(authenticator: &[u8; 32], auth_id: u32) -> AuthorizationIdComfirmation {
-        AuthorizationIdComfirmation {
-            authenticator: *authenticator,
-            auth_id,
-        }
-    }
 }
 impl Message for AuthorizationIdComfirmation {
     const CMD: CommandId = CommandId::AuthorizationIdConfirmation;
@@ -262,23 +225,6 @@ pub enum LockActionKind {
     FobAction2 = 0x82,
     FobAction3 = 0x83,
 }
-impl LockAction {
-    pub fn new(
-        lock_action: LockActionKind,
-        app_id: u32,
-        flags: u8,
-        name_suffix: Option<&[u8; 20]>,
-        nonce: &[u8; 32],
-    ) -> LockAction {
-        LockAction {
-            lock_action,
-            app_id,
-            flags,
-            name_suffix: name_suffix.cloned(),
-            nonce: *nonce,
-        }
-    }
-}
 impl Message for LockAction {
     const CMD: CommandId = CommandId::LockAction;
 }
@@ -287,11 +233,6 @@ impl Message for LockAction {
 #[bw(little)]
 pub struct RequestData {
     pub command: CommandId,
-}
-impl RequestData {
-    pub fn new(cmd: CommandId) -> RequestData {
-        RequestData { command: cmd }
-    }
 }
 impl Message for RequestData {
     const CMD: CommandId = CommandId::RequestData;

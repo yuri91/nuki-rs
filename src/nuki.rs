@@ -138,13 +138,15 @@ impl NukiUnpaired {
     async fn pair(mut self) -> Result<Nuki> {
         let (pubkey, privkey) = crypto::gen_keypair();
 
-        let req = message::RequestData::new(CommandId::PublicKey);
+        let req = message::RequestData {
+            command: CommandId::PublicKey,
+        };
         let reply: message::PublicKey = self.send(&req).await?;
 
         let nuki_pubkey = reply.key;
         let shared_key = crypto::get_shared_key(&privkey, &nuki_pubkey)?;
 
-        let req = message::PublicKey::new(pubkey);
+        let req = message::PublicKey { key: pubkey };
         let resp: message::Challenge = self.send(&req).await?;
 
         let nonce_nuki = resp.nonce;
@@ -153,7 +155,7 @@ impl NukiUnpaired {
             &shared_key,
         );
 
-        let req = message::AuthorizationAuthenticator::new(&authenticator);
+        let req = message::AuthorizationAuthenticator { authenticator };
         let resp: message::Challenge = self.send(&req).await?;
 
         let id_type = 0u8;
@@ -175,8 +177,13 @@ impl NukiUnpaired {
             &shared_key,
         );
 
-        let req =
-            message::AuthorizationData::new(&authenticator, id_type, app_id, &name_bytes, &nonce);
+        let req = message::AuthorizationData {
+            authenticator,
+            id_type,
+            app_id,
+            name: name_bytes,
+            nonce,
+        };
         let resp: message::AuthorizationId = self.send(&req).await?;
 
         // TODO: check authenticator consistency
@@ -186,7 +193,10 @@ impl NukiUnpaired {
         let auth_id_bytes = auth_id.to_le_bytes();
         let authenticator = crypto::h1([&auth_id_bytes[..], &nonce_nuki3[..]], &shared_key);
 
-        let req = message::AuthorizationIdComfirmation::new(&authenticator, auth_id);
+        let req = message::AuthorizationIdComfirmation {
+            authenticator,
+            auth_id,
+        };
         let resp: message::Status = self.send(&req).await?;
 
         if resp.status != message::StatusKind::Complete {
@@ -240,17 +250,27 @@ impl Nuki {
         self.receive().await
     }
     pub async fn read_keyturner_states(&mut self) -> Result<message::KeyturnerStates> {
-        let req = message::RequestData::new(CommandId::KeyturnerStates);
+        let req = message::RequestData {
+            command: CommandId::KeyturnerStates,
+        };
         let resp: message::KeyturnerStates = self.send(&req).await?;
 
         Ok(resp)
     }
     pub async fn lock_action(&mut self, action: message::LockActionKind) -> Result<()> {
-        let req = message::RequestData::new(CommandId::Challenge);
+        let req = message::RequestData {
+            command: CommandId::Challenge,
+        };
         let resp: message::Challenge = self.send(&req).await?;
 
         let nonce = resp.nonce;
-        let req = message::LockAction::new(action, APP_ID, 0, None, &nonce);
+        let req = message::LockAction {
+            lock_action: action,
+            app_id: APP_ID,
+            flags: 0,
+            name_suffix: None,
+            nonce,
+        };
         let resp: message::Status = self.send(&req).await?;
         if resp.status != message::StatusKind::Accepted {
             bail!("Unexpected return status: {:?}", resp.status);

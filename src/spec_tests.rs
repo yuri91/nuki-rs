@@ -23,7 +23,9 @@ const SESSION_SHARED: &str = "217FCB0F18CAF284E9BDEA0B94B83B8D10867ED706BFDEDBD2
 
 #[test]
 fn request_public_key_encoding() {
-    let req = message::RequestData::new(CommandId::PublicKey);
+    let req = message::RequestData {
+        command: CommandId::PublicKey,
+    };
     assert_eq!(message::encode(&req), hex_vec("0100030027A7"));
 }
 
@@ -36,7 +38,9 @@ fn public_key_decoding() {
 
 #[test]
 fn public_key_encoding() {
-    let msg = message::PublicKey::new(hex(CL_PUBLIC));
+    let msg = message::PublicKey {
+        key: hex(CL_PUBLIC),
+    };
     assert_eq!(
         message::encode(&msg),
         hex_vec(&format!("0300{CL_PUBLIC}5694"))
@@ -58,7 +62,9 @@ fn authorization_authenticator() {
         [&cl_public[..], &sl_public[..], &nonce[..]],
         &hex(PAIRING_SHARED),
     );
-    let msg = message::AuthorizationAuthenticator::new(&auth);
+    let msg = message::AuthorizationAuthenticator {
+        authenticator: auth,
+    };
     assert_eq!(
         message::encode(&msg),
         hex_vec("05008D8163EF2E9F84BADE6BC3A5A5BAF613F8BF70F22C4DD7C514B8ECE932305FDBCCE5")
@@ -93,7 +99,13 @@ fn keyturner_states_decryption() {
 fn lock_action_encoding() {
     // "Perform unlock" example, step 3 (without the auth id prefix and CRC).
     let nonce = hex("57D95521BEA186B5A9244F025737924C5B7E33592D0614D5F6EF2E2F142C6D4B");
-    let msg = message::LockAction::new(message::LockActionKind::Unlock, 0, 0, None, &nonce);
+    let msg = message::LockAction {
+        lock_action: message::LockActionKind::Unlock,
+        app_id: 0,
+        flags: 0,
+        name_suffix: None,
+        nonce,
+    };
     let encoded = message::encode(&msg);
     assert_eq!(
         encoded[..encoded.len() - 2],
