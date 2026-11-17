@@ -10,7 +10,7 @@ license = "AGPL-3.0-only"
 [dependencies]
 anyhow = { version = "1.0.104", features = ["backtrace"] }
 btleplug = "0.13.5"
-crc-any = "3.1.0"
+crc = "3.4.0"
 dryoc = "2.0.1"
 env_logger = "0.11.11"
 futures-util = "0.3.34"

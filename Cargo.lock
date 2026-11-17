@@ -203,13 +203,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "crc-any"
-version = "3.1.0"
+name = "crc"
+version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62952f1a7fc111311e515e41cab832c949dccecfb3cfa780a6648e8d62a275c6"
+checksum = "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d"
 dependencies = [
- "debug-helper",
+ "crc-catalog",
 ]
+
+[[package]]
+name = "crc-catalog"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
 name = "crossbeam-utils"
@@ -323,12 +329,6 @@ dependencies = [
  "libc",
  "tokio",
 ]
-
-[[package]]
-name = "debug-helper"
-version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80a4af69c60438a1a82af89d362f4729fd38db7b73f305a237636fad31ceb2bf"
 
 [[package]]
 name = "digest"
@@ -718,7 +718,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "btleplug",
- "crc-any",
+ "crc",
  "dryoc",
  "env_logger",
  "futures-util",

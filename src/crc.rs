@@ -15,14 +15,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use crc_any::CRC;
+use crc::{Crc, CRC_16_IBM_3740};
+
+// CRC-16/CCITT-FALSE: polynomial 0x1021, initial value 0xFFFF.
+const CRC16: Crc<u16> = Crc::<u16>::new(&CRC_16_IBM_3740);
 
 pub fn unwrap(payload: &[u8]) -> anyhow::Result<&[u8]> {
         let (data, crc) = payload.split_at(payload.len()-2);
         let crc = u16::from_le_bytes([crc[0], crc[1]]);
-        let mut crc_gen = CRC::crc16ccitt_false();
-        crc_gen.digest(data);
-        let crc_check = crc_gen.get_crc() as u16;
+        let crc_check = CRC16.checksum(data);
         if crc != crc_check {
                 Err(anyhow::anyhow!("Wrong crc! computed: {:x}, found: {:x}", crc_check, crc))
         } else {
@@ -30,8 +31,6 @@ pub fn unwrap(payload: &[u8]) -> anyhow::Result<&[u8]> {
         }
 }
 pub fn wrap(data: &mut Vec<u8>) {
-        let mut crc_gen = CRC::crc16ccitt_false();
-        crc_gen.digest(&data);
-        let crc_value = crc_gen.get_crc() as u16;
+        let crc_value = CRC16.checksum(data);
         data.extend_from_slice(&crc_value.to_le_bytes());
 }
