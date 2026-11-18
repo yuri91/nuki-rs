@@ -523,3 +523,16 @@ fn request_config_encoding() {
     assert_eq!(buf[2..34], nonce);
     assert_eq!(buf.len(), 2 + 32 + 2);
 }
+
+#[test]
+fn verify_security_pin_encoding() {
+    let nonce = hex::<32>(NONCE_A);
+    let buf = message::encode(&message::VerifySecurityPin {
+        nonce,
+        security_pin: 1234,
+    });
+    assert_eq!(buf[..2], [0x20, 0x00]);
+    assert_eq!(buf[2..34], nonce);
+    assert_eq!(buf[34..36], [0xD2, 0x04]);
+    assert_eq!(buf.len(), 2 + 32 + 2 + 2);
+}

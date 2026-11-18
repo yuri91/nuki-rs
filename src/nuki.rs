@@ -335,6 +335,33 @@ impl Nuki {
         let nonce = self.challenge().await?;
         self.send(&message::RequestAdvancedConfig { nonce }).await
     }
+    /// Sends a command that the lock only acknowledges.
+    async fn send_acknowledged<REQ: message::Encode>(&mut self, req: &REQ) -> Result<()> {
+        let resp: message::Status = self.send(req).await?;
+        match resp.status {
+            message::StatusKind::Complete => Ok(()),
+            status => Err(Error::UnexpectedStatus(status)),
+        }
+    }
+    /// Checks the security PIN, which the administrative commands need. A
+    /// wrong one is reported as [`Error::Rejected`].
+    pub async fn verify_security_pin(&mut self, security_pin: u16) -> Result<()> {
+        let nonce = self.challenge().await?;
+        let req = message::VerifySecurityPin {
+            nonce,
+            security_pin,
+        };
+        self.send_acknowledged(&req).await
+    }
+    pub async fn reboot(&mut self, security_pin: u16) -> Result<()> {
+        log::info!("Requesting a reboot");
+        let nonce = self.challenge().await?;
+        let req = message::RequestReboot {
+            nonce,
+            security_pin,
+        };
+        self.send_acknowledged(&req).await
+    }
     pub async fn lock_action(&mut self, action: message::LockActionKind) -> Result<()> {
         log::info!("Requesting lock action {action:?}");
         let nonce = self.challenge().await?;

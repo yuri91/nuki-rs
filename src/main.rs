@@ -17,7 +17,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
@@ -34,6 +34,10 @@ struct Cli {
     /// optional afterwards if only one lock is paired
     #[arg(short, long, global = true, value_parser = parse_name)]
     name: Option<String>,
+    /// The security PIN of the lock, for the commands that change its
+    /// settings. Not needed once saved with the 'pin' command
+    #[arg(long, global = true, value_parser = parse_pin)]
+    pin: Option<u16>,
     #[command(subcommand)]
     command: Command,
 }
@@ -50,8 +54,24 @@ enum Command {
     },
     /// List the paired locks
     List,
+    /// Check the security PIN of a lock and save it, so that --pin can be omitted
+    Pin {
+        /// The security PIN: the 4 digits set in the Nuki app
+        #[arg(
+            value_name = "PIN",
+            value_parser = parse_pin,
+            required_unless_present = "forget",
+            conflicts_with = "forget"
+        )]
+        new_pin: Option<u16>,
+        /// Remove the saved PIN instead
+        #[arg(long)]
+        forget: bool,
+    },
     #[command(flatten)]
     Lock(LockCommand),
+    #[command(flatten)]
+    Admin(AdminCommand),
 }
 
 /// The commands that act on a paired lock.
@@ -81,11 +101,21 @@ enum LockCommand {
     Battery,
 }
 
+/// The commands that need the security PIN of a paired lock.
+#[derive(Subcommand)]
+enum AdminCommand {
+    /// Restart the lock
+    Reboot,
+}
+
 /// What is saved about a paired lock.
 #[derive(Serialize, Deserialize)]
 struct Profile {
     lock_id: String,
     auth: AuthState,
+    /// The security PIN, if the user chose to save it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pin: Option<u16>,
 }
 
 /// Names become file names, so only a safe set of characters is allowed.
@@ -102,6 +132,13 @@ fn parse_lock_id(id: &str) -> Result<String, String> {
         return Err("expected 8 hexadecimal digits, like 2E5F0EFC".into());
     }
     Ok(id.to_ascii_uppercase())
+}
+
+fn parse_pin(pin: &str) -> Result<u16, String> {
+    if pin.len() != 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err("expected 4 digits".into());
+    }
+    Ok(pin.parse().expect("4 digits fit"))
 }
 
 /// `$XDG_DATA_HOME/nuki-smart-lock`, or the platform's equivalent.
@@ -166,26 +203,47 @@ fn load_profile(name: &str) -> Result<Profile> {
     serde_json::from_str(&json).with_context(|| format!("cannot parse {}", path.display()))
 }
 
+/// Creates a file only its owner can read: profiles hold a private key.
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// Saves a new profile, refusing to replace an existing one: its key is the
 /// only way to use that authorization.
 fn save_profile(name: &str, profile: &Profile) -> Result<PathBuf> {
     let path = profile_path(name)?;
     let dir = path.parent().expect("the profile path has a parent");
     fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        // The file holds a private key.
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&path)
-        .with_context(|| format!("cannot create {}", path.display()))?;
+    let mut file =
+        create_private(&path).with_context(|| format!("cannot create {}", path.display()))?;
     file.write_all(serde_json::to_string_pretty(profile)?.as_bytes())
         .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(path)
+}
+
+/// Replaces an existing profile, going through a temporary file so that a
+/// failure cannot leave it half written.
+fn update_profile(name: &str, profile: &Profile) -> Result<()> {
+    let path = profile_path(name)?;
+    let tmp = path.with_extension("json.tmp");
+    let write = || -> std::io::Result<()> {
+        match fs::remove_file(&tmp) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+        let mut file = create_private(&tmp)?;
+        file.write_all(serde_json::to_string_pretty(profile)?.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path)
+    };
+    write().with_context(|| format!("cannot update {}", path.display()))
 }
 
 /// Disconnects without hiding the result of the operation that came before.
@@ -216,6 +274,22 @@ async fn run(nuki: &mut Nuki, command: LockCommand) -> Result<()> {
     Ok(())
 }
 
+/// Carries out a command that needs the security PIN on a connected lock.
+async fn run_admin(nuki: &mut Nuki, pin: u16, command: AdminCommand) -> Result<()> {
+    match command {
+        AdminCommand::Reboot => nuki.reboot(pin).await?,
+    }
+    Ok(())
+}
+
+/// Connects to a lock for the time it takes to do `f`.
+async fn with_lock<T>(profile: &Profile, f: impl AsyncFnOnce(&mut Nuki) -> Result<T>) -> Result<T> {
+    let mut nuki = Nuki::with_auth(&profile.lock_id, profile.auth.clone()).await?;
+    let result = f(&mut nuki).await;
+    disconnect(nuki).await;
+    result
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -240,6 +314,7 @@ async fn main() -> Result<()> {
             let profile = Profile {
                 lock_id,
                 auth: nuki.get_auth(),
+                pin: None,
             };
             disconnect(nuki).await;
             let path = save_profile(&name, &profile)?;
@@ -252,13 +327,46 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Lock(command) => {
+        command => {
             let name = resolve_name(cli.name, &profile_names()?)?;
-            let profile = load_profile(&name)?;
-            let mut nuki = Nuki::with_auth(&profile.lock_id, profile.auth).await?;
-            let result = run(&mut nuki, command).await;
-            disconnect(nuki).await;
-            result
+            let mut profile = load_profile(&name)?;
+            match command {
+                Command::Pair { .. } | Command::List => unreachable!("handled above"),
+                Command::Pin { new_pin: None, .. } => {
+                    profile.pin = None;
+                    update_profile(&name, &profile)?;
+                    log::info!("Removed the saved PIN of '{name}'");
+                    Ok(())
+                }
+                Command::Pin {
+                    new_pin: Some(pin), ..
+                } => {
+                    with_lock(&profile, async |nuki| {
+                        Ok(nuki.verify_security_pin(pin).await?)
+                    })
+                    .await
+                    .context("the PIN was not saved")?;
+                    profile.pin = Some(pin);
+                    update_profile(&name, &profile)?;
+                    log::info!("The PIN is right: saved it for '{name}'");
+                    Ok(())
+                }
+                Command::Lock(command) => {
+                    with_lock(&profile, async |nuki| run(nuki, command).await).await
+                }
+                Command::Admin(command) => {
+                    let Some(pin) = cli.pin.or(profile.pin) else {
+                        Cli::command()
+                            .error(
+                                ErrorKind::MissingRequiredArgument,
+                                "this command needs the security PIN: pass --pin <PIN>, \
+                                 or save it with the 'pin' command",
+                            )
+                            .exit()
+                    };
+                    with_lock(&profile, async |nuki| run_admin(nuki, pin, command).await).await
+                }
+            }
         }
     }
 }
@@ -299,5 +407,32 @@ mod tests {
         assert!(resolve_name(None, &none).is_err());
         let err = resolve_name(None, &two).unwrap_err().to_string();
         assert!(err.contains("home, office"), "{err}");
+    }
+
+    #[test]
+    fn pins() {
+        assert_eq!(parse_pin("1234").unwrap(), 1234);
+        assert_eq!(parse_pin("0042").unwrap(), 42);
+        for bad in ["", "123", "12345", "12a4", "-123", "+123"] {
+            assert!(parse_pin(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn profile_pin_is_optional() {
+        let json = r#"{
+            "lock_id": "2E5F0EFC",
+            "auth": {"pubkey": [], "privkey": [], "nuki_pubkey": [], "auth_id": 1}
+        }"#
+        .replace("[]", &format!("{:?}", [0u8; 32]));
+        let mut profile: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(profile.pin, None);
+        assert!(!serde_json::to_string(&profile).unwrap().contains("pin"));
+        profile.pin = Some(42);
+        let json = serde_json::to_string(&profile).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Profile>(&json).unwrap().pin,
+            Some(42)
+        );
     }
 }

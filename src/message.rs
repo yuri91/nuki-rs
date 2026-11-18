@@ -514,6 +514,27 @@ impl Message for BatteryReport {
     const CMD: CommandId = CommandId::BatteryReport;
 }
 
+/// Checks the security PIN, without doing anything else.
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
+pub struct VerifySecurityPin {
+    pub nonce: [u8; 32],
+    pub security_pin: u16,
+}
+impl Message for VerifySecurityPin {
+    const CMD: CommandId = CommandId::VerifySecurityPin;
+}
+
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
+pub struct RequestReboot {
+    pub nonce: [u8; 32],
+    pub security_pin: u16,
+}
+impl Message for RequestReboot {
+    const CMD: CommandId = CommandId::RequestReboot;
+}
+
 /// What the lock sends while it carries out a lock action.
 #[derive(Debug)]
 pub enum LockActionUpdate {
