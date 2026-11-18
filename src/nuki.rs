@@ -57,7 +57,7 @@ pub struct Nuki {
 }
 
 impl NukiInner {
-    async fn new() -> Result<NukiInner> {
+    async fn new(lock_id: &str) -> Result<NukiInner> {
         let manager = Manager::new().await?;
 
         // get the first bluetooth adapter
@@ -70,7 +70,7 @@ impl NukiInner {
         central.start_scan(ScanFilter::default()).await?;
 
         // Wait for nuki to be discovered
-        let p = wait_for_nuki(&central, &mut events).await?;
+        let p = wait_for_nuki(&central, &mut events, lock_id).await?;
 
         // connect to the device
         p.connect().await?;
@@ -146,8 +146,8 @@ impl NukiUnpaired {
         Ok(reply)
     }
 
-    async fn new() -> Result<NukiUnpaired> {
-        let inner = NukiInner::new().await?;
+    async fn new(lock_id: &str) -> Result<NukiUnpaired> {
+        let inner = NukiInner::new(lock_id).await?;
         Ok(NukiUnpaired { inner })
     }
 
@@ -243,12 +243,15 @@ impl NukiUnpaired {
 }
 
 impl Nuki {
-    pub async fn pair() -> Result<Nuki> {
-        let nuki = NukiUnpaired::new().await?;
+    /// Pairs with the Smart Lock with the given Nuki ID (the 8 hexadecimal
+    /// digits it advertises after `Nuki_`), which must be in pairing mode.
+    pub async fn pair(lock_id: &str) -> Result<Nuki> {
+        let nuki = NukiUnpaired::new(lock_id).await?;
         nuki.pair().await
     }
-    pub async fn with_auth(auth: AuthState) -> Result<Nuki> {
-        let inner = NukiInner::new().await?;
+    /// Connects to a Smart Lock paired earlier, see [`Nuki::get_auth`].
+    pub async fn with_auth(lock_id: &str, auth: AuthState) -> Result<Nuki> {
+        let inner = NukiInner::new(lock_id).await?;
         let shared_key = crypto::get_shared_key(&auth.privkey, &auth.nuki_pubkey)?;
         Ok(Nuki {
             auth,
@@ -320,7 +323,12 @@ impl Nuki {
 }
 
 type CentralStream = Pin<Box<dyn Stream<Item = btleplug::api::CentralEvent> + Send>>;
-async fn wait_for_nuki(central: &Adapter, events: &mut CentralStream) -> Result<Peripheral> {
+async fn wait_for_nuki(
+    central: &Adapter,
+    events: &mut CentralStream,
+    lock_id: &str,
+) -> Result<Peripheral> {
+    let expected = format!("Nuki_{lock_id}");
     while let Some(event) = events.next().await {
         let btleplug::api::CentralEvent::DeviceDiscovered(id) = event else {
             continue;
@@ -328,7 +336,7 @@ async fn wait_for_nuki(central: &Adapter, events: &mut CentralStream) -> Result<
         log::debug!("Discovered device {id:?}");
         let p = central.peripheral(&id).await?;
         let name = p.properties().await?.and_then(|props| props.local_name);
-        if name.as_deref() == Some("Nuki_2E5F0EFC") {
+        if name.is_some_and(|name| name.eq_ignore_ascii_case(&expected)) {
             log::info!("Found the Smart Lock at {}", p.address());
             return Ok(p);
         }

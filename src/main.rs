@@ -15,27 +15,197 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use nuki_smart_lock::Nuki;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
 use nuki_smart_lock::message::LockActionKind;
+use nuki_smart_lock::{AuthState, Nuki};
+use serde::{Deserialize, Serialize};
+
+/// Control a Nuki Smart Lock over Bluetooth
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Pair with a Smart Lock and save the authorization under a name
+    ///
+    /// Put the lock in pairing mode first, by holding its button for 5 seconds.
+    Pair {
+        /// The name to give this lock, used by the other commands
+        #[arg(value_parser = parse_name)]
+        name: String,
+        /// The Nuki ID of the lock: the 8 hexadecimal digits it advertises after "Nuki_"
+        #[arg(value_parser = parse_lock_id)]
+        lock_id: String,
+    },
+    /// Print the state of a lock
+    Status {
+        /// The name the lock was given when pairing
+        #[arg(value_parser = parse_name)]
+        name: String,
+    },
+    /// Lock the door
+    Lock {
+        /// The name the lock was given when pairing
+        #[arg(value_parser = parse_name)]
+        name: String,
+    },
+    /// Unlock the door
+    Unlock {
+        /// The name the lock was given when pairing
+        #[arg(value_parser = parse_name)]
+        name: String,
+    },
+    /// Unlock the door and pull the latch
+    Unlatch {
+        /// The name the lock was given when pairing
+        #[arg(value_parser = parse_name)]
+        name: String,
+    },
+}
+
+/// What is saved about a paired lock.
+#[derive(Serialize, Deserialize)]
+struct Profile {
+    lock_id: String,
+    auth: AuthState,
+}
+
+/// Names become file names, so only a safe set of characters is allowed.
+fn parse_name(name: &str) -> Result<String, String> {
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.is_empty() || !name.chars().all(valid) {
+        return Err("use only letters, digits, '-' and '_'".into());
+    }
+    Ok(name.to_owned())
+}
+
+fn parse_lock_id(id: &str) -> Result<String, String> {
+    if id.len() != 8 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("expected 8 hexadecimal digits, like 2E5F0EFC".into());
+    }
+    Ok(id.to_ascii_uppercase())
+}
+
+/// `$XDG_DATA_HOME/nuki-smart-lock/<name>.json`, or the platform's equivalent.
+fn profile_path(name: &str) -> Result<PathBuf> {
+    let dir = dirs::data_dir().context("cannot determine the user's data directory")?;
+    Ok(dir
+        .join(env!("CARGO_PKG_NAME"))
+        .join(format!("{name}.json")))
+}
+
+fn load_profile(name: &str) -> Result<Profile> {
+    let path = profile_path(name)?;
+    let json = match fs::read_to_string(&path) {
+        Ok(json) => json,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            bail!(
+                "no lock named '{name}': pair it first ({} not found)",
+                path.display()
+            )
+        }
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", path.display())),
+    };
+    serde_json::from_str(&json).with_context(|| format!("cannot parse {}", path.display()))
+}
+
+/// Saves a new profile, refusing to replace an existing one: its key is the
+/// only way to use that authorization.
+fn save_profile(name: &str, profile: &Profile) -> Result<PathBuf> {
+    let path = profile_path(name)?;
+    let dir = path.parent().expect("the profile path has a parent");
+    fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        // The file holds a private key.
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .with_context(|| format!("cannot create {}", path.display()))?;
+    file.write_all(serde_json::to_string_pretty(profile)?.as_bytes())
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(path)
+}
+
+async fn connect(name: &str) -> Result<Nuki> {
+    let profile = load_profile(name)?;
+    Ok(Nuki::with_auth(&profile.lock_id, profile.auth).await?)
+}
+
+async fn lock_action(name: &str, action: LockActionKind) -> Result<()> {
+    let mut nuki = connect(name).await?;
+    nuki.lock_action(action).await?;
+    Ok(())
+}
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
     // Progress is logged to stderr; RUST_LOG overrides the level.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let mut nuki = if let Ok(auth) = std::fs::read_to_string("auth.json") {
-        log::info!("Using the authorization saved in auth.json");
-        let auth = serde_json::from_str(&auth)?;
-        Nuki::with_auth(auth).await?
-    } else {
-        log::info!("No auth.json found");
-        let n = Nuki::pair().await?;
-        let auth = n.get_auth();
-        let dump = serde_json::to_string(&auth)?;
-        std::fs::write("auth.json", dump)?;
-        n
-    };
-    let states = nuki.read_keyturner_states().await?;
-    println!("{:?}", states);
-    nuki.lock_action(LockActionKind::Unlock).await?;
+
+    match cli.command {
+        Command::Pair { name, lock_id } => {
+            let path = profile_path(&name)?;
+            if path.exists() {
+                bail!("a lock named '{name}' already exists ({})", path.display());
+            }
+            let nuki = Nuki::pair(&lock_id).await?;
+            let profile = Profile {
+                lock_id,
+                auth: nuki.get_auth(),
+            };
+            let path = save_profile(&name, &profile)?;
+            log::info!("Saved the authorization to {}", path.display());
+        }
+        Command::Status { name } => {
+            let mut nuki = connect(&name).await?;
+            let states = nuki.read_keyturner_states().await?;
+            println!("{states:#?}");
+        }
+        Command::Lock { name } => lock_action(&name, LockActionKind::Lock).await?,
+        Command::Unlock { name } => lock_action(&name, LockActionKind::Unlock).await?,
+        Command::Unlatch { name } => lock_action(&name, LockActionKind::Unlatch).await?,
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(parse_name("front-door_2").unwrap(), "front-door_2");
+        for bad in ["", "a b", "../etc", "a/b", "a.json"] {
+            assert!(parse_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn lock_ids() {
+        assert_eq!(parse_lock_id("2e5f0efc").unwrap(), "2E5F0EFC");
+        for bad in ["", "2E5F0EF", "2E5F0EFC0", "Nuki_2E5", "2E5F0EFG"] {
+            assert!(parse_lock_id(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn profile_file_name() {
+        let path = profile_path("home").unwrap();
+        assert!(path.ends_with("nuki-smart-lock/home.json"));
+    }
 }

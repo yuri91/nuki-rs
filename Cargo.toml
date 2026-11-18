@@ -11,7 +11,9 @@ license = "AGPL-3.0-only"
 anyhow = "1.0.104"
 binrw = { version = "0.15.2", default-features = false, features = ["std"] }
 btleplug = "0.13.5"
+clap = { version = "4.6.8", features = ["derive"] }
 crc = "3.4.0"
+dirs = "7.0.0"
 dryoc = "2.0.1"
 env_logger = "0.11.11"
 futures-util = "0.3.34"
