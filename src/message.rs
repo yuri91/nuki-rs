@@ -163,21 +163,11 @@ pub struct KeyturnerStates {
     pub nightmode_active: Option<u8>,
     #[br(try)]
     pub accessory_battery_state: Option<u8>,
-    #[br(try)]
-    pub remote_access_status: Option<u8>,
-    #[br(try)]
-    pub ble_connection_strength: Option<i8>,
-    #[br(try)]
-    pub wifi_connection_strength: Option<i8>,
-    #[br(try)]
-    pub wifi_connection_status: Option<u8>,
-    #[br(try)]
-    pub mqtt_connection_status: Option<u8>,
-    #[br(try)]
-    pub thread_connection_status: Option<u8>,
-    // Tolerate fields newer than this implementation.
-    #[br(temp, parse_with = until_eof)]
-    _unknown: Vec<u8>,
+    /// Whatever follows, undecoded. From the 4th generation on the
+    /// specification defines six connectivity fields here; a Smart Lock 3.0
+    /// (firmware 3.9.5) sends five bytes that do not match them.
+    #[br(parse_with = until_eof)]
+    pub extra: Vec<u8>,
 }
 #[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
 #[br(repr = u8)]

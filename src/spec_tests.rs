@@ -149,7 +149,7 @@ fn keyturner_states_decoding() {
         "C9",             // battery: critical, not charging, 100%
         "050001020002",   // config count, lock'n'go, last action/trigger/status, door closed
         "0102",           // night mode active, accessory battery state
-        "0BC400",         // remote access status, BLE strength, WiFi strength
+        "0BC400",         // undecoded
     ));
     let msg: message::KeyturnerStates = message::decode(&payload).unwrap();
     assert_eq!(msg.nuki_state, message::NukiState::DoorMode);
@@ -166,11 +166,7 @@ fn keyturner_states_decoding() {
     assert_eq!(msg.door_sensor_state, message::DoorSensorState::DoorClosed);
     assert_eq!(msg.nightmode_active, Some(1));
     assert_eq!(msg.accessory_battery_state, Some(2));
-    assert_eq!(msg.remote_access_status, Some(0x0b));
-    assert_eq!(msg.ble_connection_strength, Some(-60));
-    assert_eq!(msg.wifi_connection_strength, Some(0));
-    assert_eq!(msg.wifi_connection_status, None);
-    assert_eq!(msg.thread_connection_status, None);
+    assert_eq!(msg.extra, [0x0b, 0xc4, 0x00]);
 }
 
 /// A keyturner states message up to the door sensor state, plus `tail`.
@@ -184,12 +180,13 @@ fn keyturner_states_lengths() {
     // Older firmware stops right after the door sensor state.
     let msg = keyturner_states("02", "").unwrap();
     assert_eq!(msg.nightmode_active, None);
-    // 4th generation locks send all eight trailing fields.
-    let msg = keyturner_states("02", "0100000000000003").unwrap();
-    assert_eq!(msg.thread_connection_status, Some(3));
-    // Anything a future firmware appends is ignored.
-    let msg = keyturner_states("02", "0100000000000003AABB").unwrap();
-    assert_eq!(msg.thread_connection_status, Some(3));
+    assert_eq!(msg.accessory_battery_state, None);
+    assert!(msg.extra.is_empty());
+    // A Smart Lock 3.0 with firmware 3.9.5 sends seven trailing bytes.
+    let msg = keyturner_states("02", "00040000000073").unwrap();
+    assert_eq!(msg.nightmode_active, Some(0));
+    assert_eq!(msg.accessory_battery_state, Some(4));
+    assert_eq!(msg.extra, [0, 0, 0, 0, 0x73]);
 }
 
 #[test]
