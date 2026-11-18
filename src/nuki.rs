@@ -292,6 +292,25 @@ impl Nuki {
     pub fn address(&self) -> Address {
         self.inner.p.address()
     }
+    /// Marks the lock as trusted in the system's Bluetooth settings. BlueZ then
+    /// keeps remembering it, so that later connections need no scan. Only
+    /// BlueZ, on Linux, has this; elsewhere it fails with [`Error::Trust`].
+    pub async fn trust(&self) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let path = format!("/org/bluez/{}", self.inner.p.id());
+            tokio::task::spawn_blocking(move || trust_device(&path))
+                .await
+                .map_err(|err| Error::Trust(err.to_string()))?
+                .map_err(|err| Error::Trust(err.to_string()))?;
+            log::info!("Marked the Smart Lock as trusted");
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        Err(Error::Trust(
+            "only BlueZ, on Linux, has trusted devices".into(),
+        ))
+    }
     pub fn get_auth(&self) -> AuthState {
         self.auth.clone()
     }
@@ -495,6 +514,16 @@ impl Nuki {
         log::info!("Lock action {action:?} completed");
         Ok(())
     }
+}
+
+/// Sets the `Trusted` property of a device known to BlueZ, which btleplug
+/// does not expose, through D-Bus.
+#[cfg(target_os = "linux")]
+fn trust_device(path: &str) -> std::result::Result<(), dbus::Error> {
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    let connection = dbus::blocking::Connection::new_system()?;
+    let device = connection.with_proxy("org.bluez", path, Duration::from_secs(5));
+    device.set("org.bluez.Device1", "Trusted", true)
 }
 
 /// Disconnects after a failure, which is the error worth reporting.

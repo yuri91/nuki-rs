@@ -82,6 +82,10 @@ pub enum Command {
 pub enum LockCommand {
     /// Print the state of a lock
     Status,
+    /// Have the system remember a lock, so that connecting to it needs no scan
+    ///
+    /// This marks it as a trusted device in BlueZ, like 'bluetoothctl trust'.
+    Trust,
     /// Lock the door
     Lock,
     /// Unlock the door

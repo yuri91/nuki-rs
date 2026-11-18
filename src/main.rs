@@ -42,6 +42,7 @@ async fn disconnect(nuki: Nuki) {
 async fn run(nuki: &mut Nuki, command: LockCommand) -> Result<()> {
     match command {
         LockCommand::Status => println!("{:#?}", nuki.read_keyturner_states().await?),
+        LockCommand::Trust => nuki.trust().await?,
         LockCommand::Lock => nuki.lock_action(LockActionKind::Lock).await?,
         LockCommand::Unlock => nuki.lock_action(LockActionKind::Unlock).await?,
         LockCommand::Unlatch => nuki.lock_action(LockActionKind::Unlatch).await?,

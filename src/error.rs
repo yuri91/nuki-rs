@@ -32,6 +32,8 @@ pub enum Error {
     NotFound,
     #[error("could not connect to the Smart Lock in time")]
     ConnectTimeout,
+    #[error("cannot mark the Smart Lock as trusted: {0}")]
+    Trust(String),
     #[error("the device has no {0} characteristic")]
     MissingCharacteristic(&'static str),
     #[error("the connection was closed")]
