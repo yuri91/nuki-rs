@@ -145,10 +145,18 @@ async fn connect(name: &str) -> Result<Nuki> {
     Ok(Nuki::with_auth(&profile.lock_id, profile.auth).await?)
 }
 
+/// Disconnects without hiding the result of the operation that came before.
+async fn disconnect(nuki: Nuki) {
+    if let Err(err) = nuki.disconnect().await {
+        log::warn!("Failed to disconnect: {err}");
+    }
+}
+
 async fn lock_action(name: &str, action: LockActionKind) -> Result<()> {
     let mut nuki = connect(name).await?;
-    nuki.lock_action(action).await?;
-    Ok(())
+    let result = nuki.lock_action(action).await;
+    disconnect(nuki).await;
+    Ok(result?)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -168,13 +176,15 @@ async fn main() -> Result<()> {
                 lock_id,
                 auth: nuki.get_auth(),
             };
+            disconnect(nuki).await;
             let path = save_profile(&name, &profile)?;
             log::info!("Saved the authorization to {}", path.display());
         }
         Command::Status { name } => {
             let mut nuki = connect(&name).await?;
-            let states = nuki.read_keyturner_states().await?;
-            println!("{states:#?}");
+            let states = nuki.read_keyturner_states().await;
+            disconnect(nuki).await;
+            println!("{:#?}", states?);
         }
         Command::Lock { name } => lock_action(&name, LockActionKind::Lock).await?,
         Command::Unlock { name } => lock_action(&name, LockActionKind::Unlock).await?,

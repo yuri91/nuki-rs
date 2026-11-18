@@ -72,15 +72,31 @@ impl NukiInner {
         // Wait for nuki to be discovered
         let p = wait_for_nuki(&central, &mut events, lock_id).await?;
 
+        central.stop_scan().await?;
+
         // connect to the device
         p.connect().await?;
         log::info!("Connected");
+        match Self::set_up(&p).await {
+            Ok((stream, keyturner_pairing, keyturner)) => Ok(NukiInner {
+                p,
+                stream,
+                keyturner_pairing,
+                keyturner,
+            }),
+            Err(err) => {
+                disconnect(&p).await;
+                Err(err)
+            }
+        }
+    }
+    /// Finds the characteristics used to talk to the lock and subscribes to them.
+    async fn set_up(
+        p: &Peripheral,
+    ) -> Result<(NotificationStream, Characteristic, Characteristic)> {
+        p.discover_services().await?;
         log::debug!("Negotiated MTU: {}", p.mtu());
 
-        // discover services and characteristics
-        p.discover_services().await?;
-
-        // find the characteristic we want
         let chars = p.characteristics();
         let keyturner_pairing = chars
             .iter()
@@ -95,12 +111,7 @@ impl NukiInner {
             .clone();
         p.subscribe(&keyturner).await?;
         let stream = p.notifications().await?;
-        Ok(NukiInner {
-            p,
-            stream,
-            keyturner_pairing,
-            keyturner,
-        })
+        Ok((stream, keyturner_pairing, keyturner))
     }
     /// Receives one message on a characteristic. The lock may split it over
     /// several indications, so they are collected until `is_complete`.
@@ -151,7 +162,7 @@ impl NukiUnpaired {
         Ok(NukiUnpaired { inner })
     }
 
-    async fn pair(mut self) -> Result<Nuki> {
+    async fn pair(&mut self) -> Result<(AuthState, crypto::Key)> {
         log::info!("Pairing");
         let (pubkey, privkey) = crypto::gen_keypair();
 
@@ -229,16 +240,13 @@ impl NukiUnpaired {
             return Err(Error::UnexpectedStatus(resp.status));
         }
         log::info!("Paired with authorization id {auth_id}");
-        Ok(Nuki {
-            auth: AuthState {
-                pubkey,
-                privkey,
-                nuki_pubkey,
-                auth_id,
-            },
-            shared_key,
-            inner: self.inner,
-        })
+        let auth = AuthState {
+            pubkey,
+            privkey,
+            nuki_pubkey,
+            auth_id,
+        };
+        Ok((auth, shared_key))
     }
 }
 
@@ -246,18 +254,35 @@ impl Nuki {
     /// Pairs with the Smart Lock with the given Nuki ID (the 8 hexadecimal
     /// digits it advertises after `Nuki_`), which must be in pairing mode.
     pub async fn pair(lock_id: &str) -> Result<Nuki> {
-        let nuki = NukiUnpaired::new(lock_id).await?;
-        nuki.pair().await
+        let mut unpaired = NukiUnpaired::new(lock_id).await?;
+        match unpaired.pair().await {
+            Ok((auth, shared_key)) => Ok(Nuki {
+                auth,
+                shared_key,
+                inner: unpaired.inner,
+            }),
+            Err(err) => {
+                disconnect(&unpaired.inner.p).await;
+                Err(err)
+            }
+        }
     }
     /// Connects to a Smart Lock paired earlier, see [`Nuki::get_auth`].
     pub async fn with_auth(lock_id: &str, auth: AuthState) -> Result<Nuki> {
-        let inner = NukiInner::new(lock_id).await?;
         let shared_key = crypto::get_shared_key(&auth.privkey, &auth.nuki_pubkey)?;
+        let inner = NukiInner::new(lock_id).await?;
         Ok(Nuki {
             auth,
             shared_key,
             inner,
         })
+    }
+    /// Closes the Bluetooth connection. Until then the Smart Lock stays
+    /// connected, even after the program exits, and other clients are locked out.
+    pub async fn disconnect(self) -> Result<()> {
+        self.inner.p.disconnect().await?;
+        log::info!("Disconnected");
+        Ok(())
     }
     pub fn get_auth(&self) -> AuthState {
         self.auth.clone()
@@ -319,6 +344,13 @@ impl Nuki {
         }
         log::info!("Lock action {action:?} completed");
         Ok(())
+    }
+}
+
+/// Disconnects after a failure, which is the error worth reporting.
+async fn disconnect(p: &Peripheral) {
+    if let Err(err) = p.disconnect().await {
+        log::warn!("Failed to disconnect: {err}");
     }
 }
 
