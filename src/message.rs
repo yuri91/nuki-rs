@@ -69,6 +69,16 @@ impl std::fmt::Debug for Timestamp {
     }
 }
 
+/// The security PIN, which is kept out of the log.
+#[derive(BinWrite, PartialEq, Eq, Clone, Copy)]
+#[bw(little)]
+pub struct SecurityPin(pub u16);
+impl std::fmt::Debug for SecurityPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<hidden>")
+    }
+}
+
 /// A flag the lock sends as a byte.
 fn flag(byte: u8) -> bool {
     byte != 0
@@ -471,7 +481,7 @@ pub struct ConfigSettings {
 pub struct SetConfig {
     pub settings: ConfigSettings,
     pub nonce: [u8; 32],
-    pub security_pin: u16,
+    pub security_pin: SecurityPin,
 }
 impl Message for SetConfig {
     const CMD: CommandId = CommandId::SetConfig;
@@ -627,7 +637,7 @@ impl Message for BatteryReport {
 pub struct SetAdvancedConfig {
     pub settings: AdvancedSettings,
     pub nonce: [u8; 32],
-    pub security_pin: u16,
+    pub security_pin: SecurityPin,
 }
 impl Message for SetAdvancedConfig {
     const CMD: CommandId = CommandId::SetAdvancedConfig;
@@ -638,7 +648,7 @@ impl Message for SetAdvancedConfig {
 #[bw(little)]
 pub struct VerifySecurityPin {
     pub nonce: [u8; 32],
-    pub security_pin: u16,
+    pub security_pin: SecurityPin,
 }
 impl Message for VerifySecurityPin {
     const CMD: CommandId = CommandId::VerifySecurityPin;
@@ -648,7 +658,7 @@ impl Message for VerifySecurityPin {
 #[bw(little)]
 pub struct RequestReboot {
     pub nonce: [u8; 32],
-    pub security_pin: u16,
+    pub security_pin: SecurityPin,
 }
 impl Message for RequestReboot {
     const CMD: CommandId = CommandId::RequestReboot;

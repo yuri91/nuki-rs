@@ -364,7 +364,7 @@ impl Nuki {
         let req = message::SetConfig {
             settings,
             nonce,
-            security_pin,
+            security_pin: message::SecurityPin(security_pin),
         };
         self.send_acknowledged(&req).await
     }
@@ -380,7 +380,7 @@ impl Nuki {
         let req = message::SetAdvancedConfig {
             settings,
             nonce,
-            security_pin,
+            security_pin: message::SecurityPin(security_pin),
         };
         self.send_acknowledged(&req).await
     }
@@ -390,7 +390,7 @@ impl Nuki {
         let nonce = self.challenge().await?;
         let req = message::VerifySecurityPin {
             nonce,
-            security_pin,
+            security_pin: message::SecurityPin(security_pin),
         };
         self.send_acknowledged(&req).await
     }
@@ -399,7 +399,7 @@ impl Nuki {
         let nonce = self.challenge().await?;
         let req = message::RequestReboot {
             nonce,
-            security_pin,
+            security_pin: message::SecurityPin(security_pin),
         };
         self.send_acknowledged(&req).await
     }

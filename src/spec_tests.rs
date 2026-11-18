@@ -513,7 +513,7 @@ fn set_advanced_config_round_trip() {
         let sent = message::encode(&message::SetAdvancedConfig {
             settings: config.settings,
             nonce,
-            security_pin: 1234,
+            security_pin: message::SecurityPin(1234),
         });
         // The same without the command identifier and the total degrees.
         let settings = hex_vec(&received[8..]);
@@ -532,7 +532,7 @@ fn set_advanced_config_changes() {
     let sent = message::encode(&message::SetAdvancedConfig {
         settings,
         nonce: [0; 32],
-        security_pin: 0,
+        security_pin: message::SecurityPin(0),
     });
     // Command identifier, four offsets and three bytes come before.
     assert_eq!(sent[2 + 8 + 3..][..2], [0x00, 0x01]);
@@ -571,7 +571,7 @@ fn verify_security_pin_encoding() {
     let nonce = hex::<32>(NONCE_A);
     let buf = message::encode(&message::VerifySecurityPin {
         nonce,
-        security_pin: 1234,
+        security_pin: message::SecurityPin(1234),
     });
     assert_eq!(buf[..2], [0x20, 0x00]);
     assert_eq!(buf[2..34], nonce);
@@ -587,7 +587,7 @@ fn set_config_round_trip() {
     let sent = message::encode(&message::SetConfig {
         settings: config.settings(),
         nonce: hex::<32>(NONCE_A),
-        security_pin: 1234,
+        security_pin: message::SecurityPin(1234),
     });
     let expected = format!(
         "1300{}{}{}{}{NONCE_A}D204",
@@ -608,7 +608,7 @@ fn set_config_name() {
         message::encode(&message::SetConfig {
             settings,
             nonce: [0; 32],
-            security_pin: 0,
+            security_pin: message::SecurityPin(0),
         })
     };
     let sent = encode("Back");
@@ -618,4 +618,13 @@ fn set_config_name() {
     let sent = encode(&format!("{}\u{e8}", "x".repeat(31)));
     assert_eq!(sent[2..33], [b'x'; 31]);
     assert_eq!(sent[33], 0);
+}
+
+#[test]
+fn security_pin_is_not_logged() {
+    let msg = message::VerifySecurityPin {
+        nonce: [0; 32],
+        security_pin: message::SecurityPin(1234),
+    };
+    assert!(!format!("{msg:?}").contains("1234"));
 }
