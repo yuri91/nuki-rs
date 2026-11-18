@@ -202,6 +202,11 @@ async fn main() -> Result<()> {
                 bail!("a lock named '{name}' already exists ({})", path.display());
             }
             let nuki = Nuki::pair(&lock_id, cli.timeout).await?;
+            // So that the system remembers the lock and later connections
+            // need no scan. Pairing is what matters, so failing is no error.
+            if let Err(err) = nuki.trust().await {
+                log::warn!("{err}; connecting will take a scan when the system forgets it");
+            }
             let profile = Profile {
                 lock_id,
                 address: nuki.address(),
