@@ -25,4 +25,4 @@ mod nuki;
 mod spec_tests;
 
 pub use error::{Error, ErrorCode, Result};
-pub use nuki::{AuthState, Nuki};
+pub use nuki::{Address, AuthState, Nuki};

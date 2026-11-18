@@ -30,6 +30,8 @@ pub enum Error {
     NoAdapter,
     #[error("the Smart Lock was not found")]
     NotFound,
+    #[error("could not connect to the Smart Lock in time")]
+    ConnectTimeout,
     #[error("the device has no {0} characteristic")]
     MissingCharacteristic(&'static str),
     #[error("the connection was closed")]

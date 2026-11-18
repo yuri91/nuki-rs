@@ -20,11 +20,13 @@ use crate::crypto;
 use crate::error::{Error, Result};
 use crate::message;
 use btleplug::api::Characteristic;
-use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType};
+use btleplug::api::{Central, CentralEvent, Manager as _, Peripheral as _, ScanFilter, WriteType};
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures_util::stream::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
+use std::time::Duration;
+use tokio::time::Instant;
 use uuid::{Uuid, uuid};
 
 type NotificationStream = Pin<Box<dyn Stream<Item = btleplug::api::ValueNotification> + Send>>;
@@ -43,6 +45,9 @@ struct NukiInner {
 struct NukiUnpaired {
     inner: NukiInner,
 }
+/// The Bluetooth address of a lock.
+pub type Address = btleplug::api::BDAddr;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AuthState {
     pub pubkey: crypto::PublicKey,
@@ -57,25 +62,21 @@ pub struct Nuki {
 }
 
 impl NukiInner {
-    async fn new(lock_id: &str) -> Result<NukiInner> {
+    async fn new(target: Target, timeout: Duration) -> Result<NukiInner> {
         let manager = Manager::new().await?;
 
         // get the first bluetooth adapter
         let adapters = manager.adapters().await?;
         let central = adapters.into_iter().next().ok_or(Error::NoAdapter)?;
 
-        let mut events = central.events().await?;
-        // start scanning for devices
-        log::info!("Scanning for the Smart Lock");
-        central.start_scan(ScanFilter::default()).await?;
-
-        // Wait for nuki to be discovered
-        let p = wait_for_nuki(&central, &mut events, lock_id).await?;
-
-        central.stop_scan().await?;
-
-        // connect to the device
-        p.connect().await?;
+        let deadline = Instant::now() + timeout;
+        // Connecting needs the system to know the lock, not a scan: that is
+        // only how it gets to know it.
+        let p = match find_known(&central, &target).await? {
+            Some(p) => p,
+            None => scan(&central, &target, deadline).await?,
+        };
+        connect(&p, deadline).await?;
         log::info!("Connected");
         match Self::set_up(&p).await {
             Ok((stream, keyturner_pairing, keyturner)) => Ok(NukiInner {
@@ -157,8 +158,8 @@ impl NukiUnpaired {
         Ok(reply)
     }
 
-    async fn new(lock_id: &str) -> Result<NukiUnpaired> {
-        let inner = NukiInner::new(lock_id).await?;
+    async fn new(lock_id: &str, timeout: Duration) -> Result<NukiUnpaired> {
+        let inner = NukiInner::new(Target::Name(format!("Nuki_{lock_id}")), timeout).await?;
         Ok(NukiUnpaired { inner })
     }
 
@@ -253,8 +254,9 @@ impl NukiUnpaired {
 impl Nuki {
     /// Pairs with the Smart Lock with the given Nuki ID (the 8 hexadecimal
     /// digits it advertises after `Nuki_`), which must be in pairing mode.
-    pub async fn pair(lock_id: &str) -> Result<Nuki> {
-        let mut unpaired = NukiUnpaired::new(lock_id).await?;
+    /// Finding it and connecting to it must take no longer than `timeout`.
+    pub async fn pair(lock_id: &str, timeout: Duration) -> Result<Nuki> {
+        let mut unpaired = NukiUnpaired::new(lock_id, timeout).await?;
         match unpaired.pair().await {
             Ok((auth, shared_key)) => Ok(Nuki {
                 auth,
@@ -267,10 +269,12 @@ impl Nuki {
             }
         }
     }
-    /// Connects to a Smart Lock paired earlier, see [`Nuki::get_auth`].
-    pub async fn with_auth(lock_id: &str, auth: AuthState) -> Result<Nuki> {
+    /// Connects to a Smart Lock paired earlier, with what [`Nuki::address`]
+    /// and [`Nuki::get_auth`] gave then. Finding it and connecting to it must
+    /// take no longer than `timeout`.
+    pub async fn with_auth(address: Address, auth: AuthState, timeout: Duration) -> Result<Nuki> {
         let shared_key = crypto::get_shared_key(&auth.privkey, &auth.nuki_pubkey)?;
-        let inner = NukiInner::new(lock_id).await?;
+        let inner = NukiInner::new(Target::Address(address), timeout).await?;
         Ok(Nuki {
             auth,
             shared_key,
@@ -283,6 +287,10 @@ impl Nuki {
         self.inner.p.disconnect().await?;
         log::info!("Disconnected");
         Ok(())
+    }
+    /// The Bluetooth address of the lock, by which to connect to it again.
+    pub fn address(&self) -> Address {
+        self.inner.p.address()
     }
     pub fn get_auth(&self) -> AuthState {
         self.auth.clone()
@@ -496,21 +504,96 @@ async fn disconnect(p: &Peripheral) {
     }
 }
 
+/// What tells the lock apart from other devices.
+enum Target {
+    /// The name it advertises, which is all there is to go by when pairing.
+    Name(String),
+    /// Its address, known from then on.
+    Address(Address),
+}
+impl Target {
+    async fn matches(&self, p: &Peripheral) -> Result<bool> {
+        match self {
+            Target::Address(address) => Ok(p.address() == *address),
+            Target::Name(expected) => {
+                let name = p.properties().await?.and_then(|props| props.local_name);
+                Ok(name.is_some_and(|name| name.eq_ignore_ascii_case(expected)))
+            }
+        }
+    }
+}
+
+/// How long one attempt to connect gets. When it works it takes a few
+/// seconds; when it does not, the system can sit on it for much longer.
+const CONNECT_ATTEMPT: Duration = Duration::from_secs(10);
+/// How long to wait before trying to connect again.
+const CONNECT_PAUSE: Duration = Duration::from_secs(1);
+
+/// Looks for the lock among the devices the system already knows.
+async fn find_known(central: &Adapter, target: &Target) -> Result<Option<Peripheral>> {
+    for p in central.peripherals().await? {
+        if target.matches(&p).await? {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
+/// Scans until the lock shows up, which makes it known to the system.
+async fn scan(central: &Adapter, target: &Target, deadline: Instant) -> Result<Peripheral> {
+    let mut events = central.events().await?;
+    log::info!("Scanning for the Smart Lock");
+    central.start_scan(ScanFilter::default()).await?;
+    let found = tokio::time::timeout_at(deadline, wait_for_nuki(central, &mut events, target))
+        .await
+        .unwrap_or(Err(Error::NotFound));
+    if let Err(err) = central.stop_scan().await {
+        log::warn!("Failed to stop scanning: {err}");
+    }
+    found
+}
+
+/// Connects to the lock, trying again until it works or time runs out: with
+/// a weak signal an attempt can fail or stall.
+async fn connect(p: &Peripheral, deadline: Instant) -> Result<()> {
+    log::info!("Connecting to the Smart Lock at {}", p.address());
+    for attempt in 1.. {
+        let attempt_deadline = deadline.min(Instant::now() + CONNECT_ATTEMPT);
+        match tokio::time::timeout_at(attempt_deadline, p.connect()).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(err)) => log::debug!("Attempt {attempt} to connect failed: {err}"),
+            Err(_) => log::debug!("Attempt {attempt} to connect timed out"),
+        }
+        // Gives up on the attempt, which may still be pending in the system.
+        if let Err(err) = p.disconnect().await {
+            log::debug!("Could not cancel the attempt: {err}");
+        }
+        if Instant::now() + CONNECT_PAUSE >= deadline {
+            break;
+        }
+        tokio::time::sleep(CONNECT_PAUSE).await;
+    }
+    Err(Error::ConnectTimeout)
+}
+
 type CentralStream = Pin<Box<dyn Stream<Item = btleplug::api::CentralEvent> + Send>>;
 async fn wait_for_nuki(
     central: &Adapter,
     events: &mut CentralStream,
-    lock_id: &str,
+    target: &Target,
 ) -> Result<Peripheral> {
-    let expected = format!("Nuki_{lock_id}");
     while let Some(event) = events.next().await {
-        let btleplug::api::CentralEvent::DeviceDiscovered(id) = event else {
-            continue;
+        // The name may come after the device is first seen, in an update.
+        let id = match event {
+            CentralEvent::DeviceDiscovered(id) => {
+                log::debug!("Discovered device {id:?}");
+                id
+            }
+            CentralEvent::DeviceUpdated(id) => id,
+            _ => continue,
         };
-        log::debug!("Discovered device {id:?}");
         let p = central.peripheral(&id).await?;
-        let name = p.properties().await?.and_then(|props| props.local_name);
-        if name.is_some_and(|name| name.eq_ignore_ascii_case(&expected)) {
+        if target.matches(&p).await? {
             log::info!("Found the Smart Lock at {}", p.address());
             return Ok(p);
         }

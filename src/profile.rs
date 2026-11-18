@@ -20,13 +20,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use nuki_smart_lock::AuthState;
+use nuki_smart_lock::{Address, AuthState};
 use serde::{Deserialize, Serialize};
 
 /// What is saved about a paired lock.
 #[derive(Serialize, Deserialize)]
 pub struct Profile {
     pub lock_id: String,
+    /// The Bluetooth address of the lock, by which it is found.
+    pub address: Address,
     pub auth: AuthState,
     /// The security PIN, if the user chose to save it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,11 +183,13 @@ mod tests {
     fn profile_pin_is_optional() {
         let json = r#"{
             "lock_id": "2E5F0EFC",
+            "address": "54:D2:72:5F:0E:FC",
             "auth": {"pubkey": [], "privkey": [], "nuki_pubkey": [], "auth_id": 1}
         }"#
         .replace("[]", &format!("{:?}", [0u8; 32]));
         let mut profile: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(profile.pin, None);
+        assert_eq!(profile.address.to_string(), "54:D2:72:5F:0E:FC");
         assert!(!serde_json::to_string(&profile).unwrap().contains("pin"));
         profile.pin = Some(42);
         let json = serde_json::to_string(&profile).unwrap();

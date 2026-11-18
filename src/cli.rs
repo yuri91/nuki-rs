@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::time::Duration;
+
 use clap::{Parser, Subcommand};
 use nuki_smart_lock::message::{
     AdvancedSettings, AdvertisingMode, AuthorizationSettings, BatteryType, ButtonAction,
@@ -35,6 +37,10 @@ pub struct Cli {
     /// settings. Not needed once saved with the 'pin' command
     #[arg(long, global = true, value_parser = parse_pin)]
     pub pin: Option<u16>,
+    /// How long to try to find the lock and connect to it before giving up,
+    /// in seconds
+    #[arg(long, global = true, value_name = "SECONDS", default_value = "60", value_parser = parse_seconds)]
+    pub timeout: Duration,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -393,6 +399,13 @@ pub fn parse_time(s: &str) -> Result<[u8; 2], String> {
         .ok_or_else(|| "expected a time like 22:30".into())
 }
 
+pub fn parse_seconds(seconds: &str) -> Result<Duration, String> {
+    let seconds: u64 = seconds
+        .parse()
+        .map_err(|_| "expected a number of seconds")?;
+    Ok(Duration::from_secs(seconds))
+}
+
 pub fn parse_pin(pin: &str) -> Result<u16, String> {
     if pin.len() != 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
         return Err("expected 4 digits".into());
@@ -539,5 +552,16 @@ mod tests {
         assert_eq!(args.enabled, Some(false));
         assert_eq!(args.remote_allowed, None);
         assert!(Cli::try_parse_from(["nuki-smart-lock", "remove-user"]).is_err());
+    }
+
+    #[test]
+    fn timeout_option() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from([&["nuki-smart-lock"], args].concat()).map(|c| c.timeout)
+        };
+        assert_eq!(parse(&["status"]).ok(), Some(Duration::from_secs(60)));
+        let timeout = parse(&["status", "--timeout", "5"]).ok();
+        assert_eq!(timeout, Some(Duration::from_secs(5)));
+        assert!(parse(&["status", "--timeout", "soon"]).is_err());
     }
 }

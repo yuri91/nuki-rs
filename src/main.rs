@@ -18,6 +18,8 @@
 mod cli;
 mod profile;
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
@@ -166,8 +168,13 @@ async fn run_admin(nuki: &mut Nuki, pin: u16, command: AdminCommand) -> Result<(
 }
 
 /// Connects to a lock for the time it takes to do `f`.
-async fn with_lock<T>(profile: &Profile, f: impl AsyncFnOnce(&mut Nuki) -> Result<T>) -> Result<T> {
-    let mut nuki = Nuki::with_auth(&profile.lock_id, profile.auth.clone()).await?;
+async fn with_lock<T>(
+    profile: &Profile,
+    timeout: Duration,
+    f: impl AsyncFnOnce(&mut Nuki) -> Result<T>,
+) -> Result<T> {
+    let auth = profile.auth.clone();
+    let mut nuki = Nuki::with_auth(profile.address, auth, timeout).await?;
     let result = f(&mut nuki).await;
     disconnect(nuki).await;
     result
@@ -193,9 +200,10 @@ async fn main() -> Result<()> {
             if path.exists() {
                 bail!("a lock named '{name}' already exists ({})", path.display());
             }
-            let nuki = Nuki::pair(&lock_id).await?;
+            let nuki = Nuki::pair(&lock_id, cli.timeout).await?;
             let profile = Profile {
                 lock_id,
+                address: nuki.address(),
                 auth: nuki.get_auth(),
                 pin: None,
             };
@@ -232,7 +240,7 @@ async fn main() -> Result<()> {
                 Command::Pin {
                     new_pin: Some(pin), ..
                 } => {
-                    with_lock(&profile, async |nuki| {
+                    with_lock(&profile, cli.timeout, async |nuki| {
                         Ok(nuki.verify_security_pin(pin).await?)
                     })
                     .await
@@ -243,7 +251,7 @@ async fn main() -> Result<()> {
                     Ok(())
                 }
                 Command::Lock(command) => {
-                    with_lock(&profile, async |nuki| run(nuki, command).await).await
+                    with_lock(&profile, cli.timeout, async |nuki| run(nuki, command).await).await
                 }
                 Command::Admin(
                     AdminCommand::SetConfig(_)
@@ -265,7 +273,10 @@ async fn main() -> Result<()> {
                             )
                             .exit()
                     };
-                    with_lock(&profile, async |nuki| run_admin(nuki, pin, command).await).await
+                    with_lock(&profile, cli.timeout, async |nuki| {
+                        run_admin(nuki, pin, command).await
+                    })
+                    .await
                 }
             }
         }
