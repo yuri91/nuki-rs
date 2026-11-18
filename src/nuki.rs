@@ -351,6 +351,65 @@ impl Nuki {
             }
         }
     }
+    /// Lists the authorizations: the apps, bridges, fobs and keypads paired
+    /// with the lock. The first one is the authorization in use.
+    pub async fn read_authorizations(
+        &mut self,
+        security_pin: u16,
+    ) -> Result<Vec<message::AuthorizationEntry>> {
+        let nonce = self.challenge().await?;
+        let req = message::RequestAuthorizationEntries {
+            offset: 0,
+            count: u16::MAX,
+            nonce,
+            security_pin: message::SecurityPin(security_pin),
+        };
+        // The lock sends the entries one by one, then signals completion.
+        let mut entries = Vec::new();
+        let mut update = self.send(&req).await?;
+        loop {
+            match update {
+                message::AuthorizationUpdate::Entry(entry) => entries.push(entry),
+                message::AuthorizationUpdate::Count(_) => {}
+                message::AuthorizationUpdate::Status(message::Status {
+                    status: message::StatusKind::Complete,
+                }) => return Ok(entries),
+                message::AuthorizationUpdate::Status(status) => {
+                    return Err(Error::UnexpectedStatus(status.status));
+                }
+            }
+            update = self.receive().await?;
+        }
+    }
+    /// Replaces the changeable part of an authorization. Start from the
+    /// [`settings`](message::AuthorizationEntry::settings) of an entry from
+    /// [`Nuki::read_authorizations`], as nothing can be left out.
+    pub async fn update_authorization(
+        &mut self,
+        security_pin: u16,
+        settings: message::AuthorizationSettings,
+    ) -> Result<()> {
+        log::info!("Changing authorization {}", settings.auth_id);
+        let nonce = self.challenge().await?;
+        let req = message::UpdateAuthorizationEntry {
+            settings,
+            nonce,
+            security_pin: message::SecurityPin(security_pin),
+        };
+        self.send_acknowledged(&req).await
+    }
+    /// Removes an authorization for good: the device that has it must pair
+    /// again to use the lock. This includes the authorization in use.
+    pub async fn remove_authorization(&mut self, security_pin: u16, auth_id: u32) -> Result<()> {
+        log::info!("Removing authorization {auth_id}");
+        let nonce = self.challenge().await?;
+        let req = message::RemoveAuthorizationEntry {
+            auth_id,
+            nonce,
+            security_pin: message::SecurityPin(security_pin),
+        };
+        self.send_acknowledged(&req).await
+    }
     /// Replaces the changeable part of the configuration. Start from the
     /// [`settings`](message::Config::settings) of [`Nuki::read_config`], as
     /// nothing can be left out.

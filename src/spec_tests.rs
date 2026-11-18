@@ -620,6 +620,57 @@ fn set_config_name() {
     assert_eq!(sent[33], 0);
 }
 
+/// An `AuthorizationEntry` for an app named "Jane", without the time limit.
+const AUTHORIZATION_ENTRY: &str = concat!(
+    "0A00",
+    "6C5D3400",
+    "00",
+    "4A616E6500000000000000000000000000000000000000000000000000000000",
+    "01",
+    "00",
+    "E0070307080F1E",
+    "E80705110C0000",
+    "2A00",
+);
+const TIME_LIMIT: &str = "E8070101000000E807061E173B3B7C08001200";
+
+#[test]
+fn authorization_entry_decoding() {
+    // Without a limit a Smart Lock 3.0 still sends its fields, zeroed.
+    let msg: message::AuthorizationEntry = message::decode(&with_crc(&format!(
+        "{AUTHORIZATION_ENTRY}00{}",
+        "00".repeat(19)
+    )))
+    .unwrap();
+    assert_eq!(msg.auth_id, 3431788);
+    assert_eq!(msg.id_type, message::IdType::App);
+    assert_eq!(msg.name, "Jane");
+    assert!(msg.enabled && !msg.remote_allowed);
+    assert_eq!(msg.date_created.to_string(), "2016-03-07 08:15:30");
+    assert_eq!(msg.date_last_active.to_string(), "2024-05-17 12:00:00");
+    assert_eq!(msg.lock_count, 42);
+    assert_eq!(msg.time_limit, None);
+
+    let msg: message::AuthorizationEntry =
+        message::decode(&with_crc(&format!("{AUTHORIZATION_ENTRY}01{TIME_LIMIT}"))).unwrap();
+    let limit = msg.time_limit.unwrap();
+    assert_eq!(limit.allowed_from.to_string(), "2024-01-01 00:00:00");
+    assert_eq!(limit.allowed_until.to_string(), "2024-06-30 23:59:59");
+    assert_eq!(limit.allowed_weekdays, 0x7C);
+    assert_eq!(limit.allowed_from_time, [8, 0]);
+    assert_eq!(limit.allowed_until_time, [18, 0]);
+
+    // The flag decides, whatever the fields hold.
+    let msg: message::AuthorizationEntry =
+        message::decode(&with_crc(&format!("{AUTHORIZATION_ENTRY}00{TIME_LIMIT}"))).unwrap();
+    assert_eq!(msg.time_limit, None);
+
+    // As the specification has it: nothing after an unset flag.
+    let msg: message::AuthorizationEntry =
+        message::decode(&with_crc(&format!("{AUTHORIZATION_ENTRY}00"))).unwrap();
+    assert_eq!(msg.time_limit, None);
+}
+
 #[test]
 fn security_pin_is_not_logged() {
     let msg = message::VerifySecurityPin {
@@ -627,4 +678,63 @@ fn security_pin_is_not_logged() {
         security_pin: message::SecurityPin(1234),
     };
     assert!(!format!("{msg:?}").contains("1234"));
+}
+
+#[test]
+fn authorization_updates() {
+    use message::AuthorizationUpdate as Update;
+    let entry = with_crc(&format!("{AUTHORIZATION_ENTRY}00"));
+    assert!(matches!(message::decode(&entry), Ok(Update::Entry(e)) if e.name == "Jane"));
+    assert!(matches!(
+        message::decode(&with_crc("27000300")),
+        Ok(Update::Count(message::AuthorizationEntryCount { count: 3 }))
+    ));
+    assert!(matches!(
+        message::decode(&with_crc("0E0000")),
+        Ok(Update::Status(_))
+    ));
+    assert!(matches!(
+        message::decode::<Update>(&with_crc("1200210900")),
+        Err(Error::Rejected {
+            code: ErrorCode::BadPin,
+            command: CommandId::RequestAuthorizationEntries,
+        })
+    ));
+}
+
+#[test]
+fn update_authorization_entry_encoding() {
+    let encode = |entry: &str| {
+        let entry: message::AuthorizationEntry = message::decode(&with_crc(entry)).unwrap();
+        message::encode(&message::UpdateAuthorizationEntry {
+            settings: entry.settings(),
+            nonce: hex::<32>(NONCE_A),
+            security_pin: message::SecurityPin(1234),
+        })
+    };
+    // Id, name and the two flags, without the id type that sits among them.
+    let head = format!(
+        "2500{}{}",
+        &AUTHORIZATION_ENTRY[4..12],
+        &AUTHORIZATION_ENTRY[14..82]
+    );
+    // Without a limit its fields are still there, zeroed.
+    assert_eq!(
+        encode(&format!("{AUTHORIZATION_ENTRY}00")),
+        with_crc(&format!("{head}00{}{NONCE_A}D204", "00".repeat(19)))
+    );
+    assert_eq!(
+        encode(&format!("{AUTHORIZATION_ENTRY}01{TIME_LIMIT}")),
+        with_crc(&format!("{head}01{TIME_LIMIT}{NONCE_A}D204"))
+    );
+}
+
+#[test]
+fn remove_authorization_entry_encoding() {
+    let sent = message::encode(&message::RemoveAuthorizationEntry {
+        auth_id: 3431788,
+        nonce: hex::<32>(NONCE_A),
+        security_pin: message::SecurityPin(1234),
+    });
+    assert_eq!(sent, with_crc(&format!("08006C5D3400{NONCE_A}D204")));
 }

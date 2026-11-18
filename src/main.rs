@@ -23,8 +23,8 @@ use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand};
 use nuki_smart_lock::message::{
-    AdvancedSettings, AdvertisingMode, BatteryType, ButtonAction, ConfigSettings, DstMode,
-    FobAction, LockActionKind, NAME_LEN,
+    AdvancedSettings, AdvertisingMode, AuthorizationEntry, AuthorizationSettings, BatteryType,
+    ButtonAction, ConfigSettings, DstMode, FobAction, LockActionKind, NAME_LEN,
 };
 use nuki_smart_lock::{AuthState, Nuki};
 use serde::{Deserialize, Serialize};
@@ -104,11 +104,39 @@ enum LockCommand {
     Battery,
 }
 
+/// Sets the fields of `$settings` for which `$args` has a value.
+macro_rules! apply {
+    ($args:ident to $settings:ident: $($field:ident),* $(,)?) => {
+        $(if let Some(value) = $args.$field {
+            $settings.$field = value;
+        })*
+    };
+}
+
 /// The commands that need the security PIN of a paired lock.
 #[derive(Subcommand)]
 enum AdminCommand {
     /// Restart the lock
     Reboot,
+    /// List the users of a lock: the apps, bridges, fobs and keypads paired with it
+    Users,
+    /// Change a user of a lock
+    ///
+    /// Settings that are not given keep their value.
+    SetUser {
+        /// The id of the user, from the 'users' command
+        id: u32,
+        #[command(flatten)]
+        args: UserArgs,
+    },
+    /// Remove a user of a lock for good: that device must pair again to use the lock
+    RemoveUser {
+        /// The id of the user, from the 'users' command
+        id: u32,
+        /// Remove even the user this program itself acts as
+        #[arg(long)]
+        myself: bool,
+    },
     /// Change the configuration of a lock, and print the result
     ///
     /// Settings that are not given keep their value.
@@ -117,6 +145,26 @@ enum AdminCommand {
     ///
     /// Settings that are not given keep their value.
     SetAdvancedConfig(AdvancedArgs),
+}
+
+/// The settings of a user that can be changed, named like the fields they set.
+#[derive(clap::Args, Default, PartialEq)]
+struct UserArgs {
+    /// The name of the user, at most 32 bytes
+    #[arg(id = "user_name", long = "user-name", value_name = "NAME", value_parser = parse_lock_name)]
+    name: Option<String>,
+    /// Whether the user can use the lock
+    #[arg(long, value_name = "BOOL")]
+    enabled: Option<bool>,
+    /// Whether the user can use the lock through a bridge
+    #[arg(long, value_name = "BOOL")]
+    remote_allowed: Option<bool>,
+}
+
+impl UserArgs {
+    fn apply(self, settings: &mut AuthorizationSettings) {
+        apply!(self to settings: name, enabled, remote_allowed);
+    }
 }
 
 /// The settings that can be changed, named like the fields they set.
@@ -171,15 +219,6 @@ struct ConfigArgs {
     /// The timezone, as an id from the list in the Bluetooth API specification
     #[arg(long, value_name = "ID")]
     timezone_id: Option<u16>,
-}
-
-/// Sets the fields of `$settings` for which `$args` has a value.
-macro_rules! apply {
-    ($args:ident to $settings:ident: $($field:ident),* $(,)?) => {
-        $(if let Some(value) = $args.$field {
-            $settings.$field = value;
-        })*
-    };
 }
 
 impl ConfigArgs {
@@ -519,10 +558,98 @@ async fn run(nuki: &mut Nuki, command: LockCommand) -> Result<()> {
     Ok(())
 }
 
+fn find_user(users: &[AuthorizationEntry], id: u32) -> Result<&AuthorizationEntry> {
+    users
+        .iter()
+        .find(|user| user.auth_id == id)
+        .with_context(|| format!("the lock has no user with id {id}"))
+}
+
+/// One line per user, in columns.
+fn format_users(users: &[AuthorizationEntry]) -> String {
+    let mut rows = vec![
+        [
+            "ID",
+            "TYPE",
+            "NAME",
+            "ENABLED",
+            "REMOTE",
+            "CREATED",
+            "LAST ACTIVE",
+            "LOCKS",
+            "LIMIT",
+        ]
+        .map(String::from),
+    ];
+    for user in users {
+        let limit = match &user.time_limit {
+            None => "-".to_owned(),
+            Some(limit) => format!(
+                "{} to {}, {:02}:{:02}-{:02}:{:02}, days {:#04x}",
+                limit.allowed_from,
+                limit.allowed_until,
+                limit.allowed_from_time[0],
+                limit.allowed_from_time[1],
+                limit.allowed_until_time[0],
+                limit.allowed_until_time[1],
+                limit.allowed_weekdays,
+            ),
+        };
+        let yes_no = |flag| if flag { "yes" } else { "no" }.to_owned();
+        rows.push([
+            user.auth_id.to_string(),
+            format!("{:?}", user.id_type),
+            user.name.clone(),
+            yes_no(user.enabled),
+            yes_no(user.remote_allowed),
+            user.date_created.to_string(),
+            user.date_last_active.to_string(),
+            user.lock_count.to_string(),
+            limit,
+        ]);
+    }
+    let width = |col: usize| rows.iter().map(|row| row[col].chars().count()).max();
+    let widths: Vec<usize> = (0..rows[0].len()).filter_map(width).collect();
+    let mut out = String::new();
+    for row in &rows {
+        let line: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, &width)| format!("{cell:width$}"))
+            .collect();
+        out.push_str(line.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+fn print_users(users: &[AuthorizationEntry]) {
+    print!("{}", format_users(users));
+}
+
 /// Carries out a command that needs the security PIN on a connected lock.
 async fn run_admin(nuki: &mut Nuki, pin: u16, command: AdminCommand) -> Result<()> {
     match command {
         AdminCommand::Reboot => nuki.reboot(pin).await?,
+        AdminCommand::Users => print_users(&nuki.read_authorizations(pin).await?),
+        AdminCommand::SetUser { id, args } => {
+            let users = nuki.read_authorizations(pin).await?;
+            let mut settings = find_user(&users, id)?.settings();
+            args.apply(&mut settings);
+            nuki.update_authorization(pin, settings).await?;
+            print_users(&nuki.read_authorizations(pin).await?);
+        }
+        AdminCommand::RemoveUser { id, myself } => {
+            if id == nuki.get_auth().auth_id && !myself {
+                bail!(
+                    "user {id} is the one this program acts as: removing it makes the saved \
+                     authorization useless. Pass --myself to do it anyway"
+                );
+            }
+            let users = nuki.read_authorizations(pin).await?;
+            find_user(&users, id)?;
+            nuki.remove_authorization(pin, id).await?;
+        }
         AdminCommand::SetConfig(args) => {
             let mut settings = nuki.read_config().await?.settings();
             args.apply(&mut settings);
@@ -592,6 +719,7 @@ async fn main() -> Result<()> {
                 Command::Admin(AdminCommand::SetAdvancedConfig(args)) => {
                     *args == AdvancedArgs::default()
                 }
+                Command::Admin(AdminCommand::SetUser { args, .. }) => *args == UserArgs::default(),
                 _ => false,
             };
             match command {
@@ -619,8 +747,9 @@ async fn main() -> Result<()> {
                     with_lock(&profile, async |nuki| run(nuki, command).await).await
                 }
                 Command::Admin(
-                    AdminCommand::SetConfig(ConfigArgs { .. })
-                    | AdminCommand::SetAdvancedConfig(AdvancedArgs { .. }),
+                    AdminCommand::SetConfig(_)
+                    | AdminCommand::SetAdvancedConfig(_)
+                    | AdminCommand::SetUser { .. },
                 ) if nothing_to_change => Cli::command()
                     .error(
                         ErrorKind::MissingRequiredArgument,
@@ -803,5 +932,29 @@ mod tests {
             panic!("did not parse");
         };
         assert_eq!(args.name.as_deref(), Some("Back"));
+    }
+
+    #[test]
+    fn user_args() {
+        let cli = Cli::try_parse_from([
+            "nuki-smart-lock",
+            "set-user",
+            "3431788",
+            "--user-name",
+            "Jane",
+            "--enabled",
+            "false",
+        ])
+        .ok()
+        .unwrap();
+        assert_eq!(cli.name, None);
+        let Command::Admin(AdminCommand::SetUser { id, args }) = cli.command else {
+            panic!("did not parse");
+        };
+        assert_eq!(id, 3431788);
+        assert_eq!(args.name.as_deref(), Some("Jane"));
+        assert_eq!(args.enabled, Some(false));
+        assert_eq!(args.remote_allowed, None);
+        assert!(Cli::try_parse_from(["nuki-smart-lock", "remove-user"]).is_err());
     }
 }
