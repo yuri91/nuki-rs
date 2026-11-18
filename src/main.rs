@@ -65,6 +65,20 @@ enum LockCommand {
     Unlock,
     /// Unlock the door and pull the latch
     Unlatch,
+    /// Unlock the door, then lock it again after a while
+    LockNGo {
+        /// Also pull the latch
+        #[arg(long)]
+        unlatch: bool,
+    },
+    /// Lock the door with all the turns, even if set up to lock with one
+    FullLock,
+    /// Print the configuration of a lock
+    Config,
+    /// Print the advanced configuration of a lock
+    AdvancedConfig,
+    /// Print the battery report of a lock
+    Battery,
 }
 
 /// What is saved about a paired lock.
@@ -188,6 +202,16 @@ async fn run(nuki: &mut Nuki, command: LockCommand) -> Result<()> {
         LockCommand::Lock => nuki.lock_action(LockActionKind::Lock).await?,
         LockCommand::Unlock => nuki.lock_action(LockActionKind::Unlock).await?,
         LockCommand::Unlatch => nuki.lock_action(LockActionKind::Unlatch).await?,
+        LockCommand::LockNGo { unlatch: false } => {
+            nuki.lock_action(LockActionKind::LockNGo).await?
+        }
+        LockCommand::LockNGo { unlatch: true } => {
+            nuki.lock_action(LockActionKind::LockNGoWithUnlatch).await?
+        }
+        LockCommand::FullLock => nuki.lock_action(LockActionKind::FullLock).await?,
+        LockCommand::Config => println!("{:#?}", nuki.read_config().await?),
+        LockCommand::AdvancedConfig => println!("{:#?}", nuki.read_advanced_config().await?),
+        LockCommand::Battery => println!("{:#?}", nuki.read_battery_report().await?),
     }
     Ok(())
 }

@@ -155,7 +155,7 @@ fn keyturner_states_decoding() {
     assert_eq!(msg.nuki_state, message::NukiState::DoorMode);
     assert_eq!(msg.lock_state, message::LockState::Unlocked);
     assert_eq!(msg.trigger, message::Trigger::System);
-    assert_eq!(msg.current_time, hex::<7>("E0070307080F1E"));
+    assert_eq!(msg.current_time.to_string(), "2016-03-07 08:15:30");
     assert_eq!(msg.timezone_offset, 60);
     assert!(msg.battery_critical);
     assert!(!msg.battery_charging);
@@ -416,4 +416,106 @@ fn short_input_is_an_error() {
     assert!(crypto::decrypt(&[0; 15], &[0; 24], &hex(SESSION_SHARED)).is_err());
     assert!(message::decode::<message::Status>(&[]).is_err());
     assert!(message::decrypt::<message::Status>(&[0; 10], 2, &hex(SESSION_SHARED)).is_err());
+}
+
+/// A `Config` as a Smart Lock 2.0 would send it, up to the timezone id.
+const CONFIG: &str = concat!(
+    "1500",
+    "FC0E5F2E",
+    "46726F6E7420646F6F7200000000000000000000000000000000000000000000",
+    "0000F041",
+    "000020C1",
+    "00",
+    "01",
+    "01",
+    "00",
+    "03",
+    "E0070307080F1E",
+    "3C00",
+    "01",
+    "00",
+    "010203",
+    "00",
+    "00",
+    "00",
+    "030905",
+    "0002",
+    "02",
+    "2500",
+);
+
+#[test]
+fn config_decoding() {
+    let msg: message::Config = message::decode(&with_crc(CONFIG)).unwrap();
+    assert_eq!(msg.nuki_id, 0x2E5F0EFC);
+    assert_eq!(msg.name, "Front door");
+    assert_eq!((msg.latitude, msg.longitude), (30.0, -10.0));
+    assert!(!msg.auto_unlatch && msg.pairing_enabled && msg.button_enabled);
+    assert_eq!(msg.led_brightness, 3);
+    assert_eq!(msg.current_time.to_string(), "2016-03-07 08:15:30");
+    assert_eq!(msg.timezone_offset, 60);
+    assert_eq!(msg.dst_mode, message::DstMode::European);
+    assert_eq!(msg.fob_action_3, message::FobAction::LockNGo);
+    assert_eq!(msg.firmware_version, [3, 9, 5]);
+    assert_eq!(msg.homekit_status, message::HomeKitStatus::Enabled);
+    assert_eq!(msg.timezone_id, 37);
+    assert_eq!(msg.device_type, None);
+    assert!(msg.extra.is_empty());
+
+    // Later generations append fields.
+    let msg: message::Config = message::decode(&with_crc(&format!("{CONFIG}04010000AA"))).unwrap();
+    assert_eq!(msg.device_type, Some(4));
+    assert_eq!(msg.capabilities, Some(1));
+    assert_eq!(msg.matter_status, Some(0));
+    assert_eq!(msg.extra, [0xAA]);
+}
+
+#[test]
+fn advanced_config_decoding() {
+    let base = concat!(
+        "3700", "6801", "0A00", "F6FF", "0000", "0000", "14", "01", "05", "00", "02", "01", "03",
+        "2C01", "00", "01", "1600", "071E", "01", "00", "00", "01",
+    );
+    let msg: message::AdvancedConfig = message::decode(&with_crc(base)).unwrap();
+    assert_eq!(msg.total_degrees, 360);
+    assert_eq!(msg.locked_position_offset_degrees, -10);
+    assert_eq!(msg.lock_n_go_timeout, 20);
+    assert_eq!(
+        msg.double_button_press_action,
+        message::ButtonAction::LockNGo
+    );
+    assert_eq!(msg.battery_type, message::BatteryType::Lithium);
+    assert_eq!(msg.auto_lock_timeout, 300);
+    assert_eq!(msg.nightmode_start_time, [22, 0]);
+    assert_eq!(msg.nightmode_end_time, [7, 30]);
+    assert!(msg.auto_lock_enabled);
+    assert_eq!(msg.immediate_auto_lock_enabled, None);
+
+    let msg: message::AdvancedConfig = message::decode(&with_crc(&format!("{base}FF01"))).unwrap();
+    assert_eq!(msg.immediate_auto_lock_enabled, Some(0xff));
+    assert_eq!(msg.auto_update_enabled, Some(1));
+    assert_eq!(msg.motor_speed, None);
+}
+
+#[test]
+fn battery_report_decoding() {
+    let msg: message::BatteryReport =
+        message::decode(&with_crc("11002003701700027017A8166801EC0A006400")).unwrap();
+    assert_eq!(msg.battery_drain, 800);
+    assert_eq!(msg.battery_voltage, 6000);
+    assert!(!msg.battery_critical);
+    assert_eq!(msg.lock_action, 2);
+    assert_eq!(msg.lowest_voltage, 5800);
+    assert_eq!(msg.lock_distance, 360);
+    assert_eq!(msg.start_temperature, -20);
+    assert_eq!(msg.battery_resistance, 100);
+}
+
+#[test]
+fn request_config_encoding() {
+    let nonce = hex::<32>(NONCE_A);
+    let buf = message::encode(&message::RequestConfig { nonce });
+    assert_eq!(buf[..2], [0x14, 0x00]);
+    assert_eq!(buf[2..34], nonce);
+    assert_eq!(buf.len(), 2 + 32 + 2);
 }

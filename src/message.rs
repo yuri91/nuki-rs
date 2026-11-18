@@ -43,6 +43,43 @@ impl<M: Message + for<'a> BinRead<Args<'a> = ()>> Decode for M {
     }
 }
 
+/// A date and time as the lock sends it, in the lock's local time.
+#[derive(BinRead, PartialEq, Eq, Clone, Copy)]
+#[br(little)]
+pub struct Timestamp {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+impl std::fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+}
+impl std::fmt::Debug for Timestamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self}")
+    }
+}
+
+/// A flag the lock sends as a byte.
+fn flag(byte: u8) -> bool {
+    byte != 0
+}
+
+/// A name the lock sends as a fixed size, zero padded field.
+fn name(bytes: [u8; 32]) -> String {
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..len]).into_owned()
+}
+
 #[derive(BinRead, PartialEq, Eq, Clone, Debug)]
 #[br(little)]
 pub struct ErrorReport {
@@ -138,7 +175,7 @@ pub struct KeyturnerStates {
     pub nuki_state: NukiState,
     pub lock_state: LockState,
     pub trigger: Trigger,
-    pub current_time: [u8; 7],
+    pub current_time: Timestamp,
     pub timezone_offset: i16,
 
     #[br(temp)]
@@ -252,6 +289,218 @@ pub struct RequestData {
 }
 impl Message for RequestData {
     const CMD: CommandId = CommandId::RequestData;
+}
+
+/// Requests a message that takes no parameters besides the nonce of a
+/// [`Challenge`]: [`Config`] or [`AdvancedConfig`].
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
+pub struct RequestConfig {
+    pub nonce: [u8; 32],
+}
+impl Message for RequestConfig {
+    const CMD: CommandId = CommandId::RequestConfig;
+}
+
+#[derive(BinRead, PartialEq, Clone, Debug)]
+#[br(little)]
+pub struct Config {
+    pub nuki_id: u32,
+    #[br(map = name)]
+    pub name: String,
+    pub latitude: f32,
+    pub longitude: f32,
+    #[br(map = flag)]
+    pub auto_unlatch: bool,
+    #[br(map = flag)]
+    pub pairing_enabled: bool,
+    #[br(map = flag)]
+    pub button_enabled: bool,
+    #[br(map = flag)]
+    pub led_enabled: bool,
+    /// From 0 (off) to 5.
+    pub led_brightness: u8,
+    pub current_time: Timestamp,
+    /// In minutes from UTC.
+    pub timezone_offset: i16,
+    pub dst_mode: DstMode,
+    #[br(map = flag)]
+    pub has_fob: bool,
+    pub fob_action_1: FobAction,
+    pub fob_action_2: FobAction,
+    pub fob_action_3: FobAction,
+    #[br(map = flag)]
+    pub single_lock: bool,
+    pub advertising_mode: AdvertisingMode,
+    #[br(map = flag)]
+    pub has_keypad: bool,
+    pub firmware_version: [u8; 3],
+    pub hardware_revision: [u8; 2],
+    pub homekit_status: HomeKitStatus,
+    /// See the specification's list of timezone ids; `0xffff` if unsupported.
+    pub timezone_id: u16,
+
+    // The remaining fields were added with later generations.
+    /// 4 for a Smart Lock 3.0 or 4th generation, 5 for a Smart Lock Ultra.
+    #[br(try)]
+    pub device_type: Option<u8>,
+    /// Bit 0: WiFi; bit 1: Thread/Matter.
+    #[br(try)]
+    pub capabilities: Option<u8>,
+    #[br(try)]
+    pub has_keypad_2: Option<u8>,
+    #[br(try)]
+    pub matter_status: Option<u8>,
+    /// Whatever follows, undecoded.
+    #[br(parse_with = until_eof)]
+    pub extra: Vec<u8>,
+}
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
+pub enum DstMode {
+    Disabled = 0x00,
+    European = 0x01,
+}
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
+pub enum FobAction {
+    NoAction = 0x00,
+    Unlock = 0x01,
+    Lock = 0x02,
+    LockNGo = 0x03,
+    Intelligent = 0x04,
+}
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
+pub enum AdvertisingMode {
+    Automatic = 0x00,
+    Normal = 0x01,
+    Slow = 0x02,
+    Slowest = 0x03,
+}
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
+pub enum HomeKitStatus {
+    NotAvailable = 0x00,
+    Disabled = 0x01,
+    Enabled = 0x02,
+    EnabledAndPaired = 0x03,
+}
+impl Message for Config {
+    const CMD: CommandId = CommandId::Config;
+}
+
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
+pub struct RequestAdvancedConfig {
+    pub nonce: [u8; 32],
+}
+impl Message for RequestAdvancedConfig {
+    const CMD: CommandId = CommandId::RequestAdvancedConfig;
+}
+
+#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[br(little)]
+pub struct AdvancedConfig {
+    pub total_degrees: u16,
+    pub unlocked_position_offset_degrees: i16,
+    pub locked_position_offset_degrees: i16,
+    pub single_locked_position_offset_degrees: i16,
+    pub unlocked_to_locked_transition_offset_degrees: i16,
+    /// In seconds.
+    pub lock_n_go_timeout: u8,
+    pub single_button_press_action: ButtonAction,
+    pub double_button_press_action: ButtonAction,
+    #[br(map = flag)]
+    pub detached_cylinder: bool,
+    pub battery_type: BatteryType,
+    #[br(map = flag)]
+    pub automatic_battery_type_detection: bool,
+    /// In seconds.
+    pub unlatch_duration: u8,
+    /// In seconds.
+    pub auto_lock_timeout: u16,
+    #[br(map = flag)]
+    pub auto_unlock_disabled: bool,
+    #[br(map = flag)]
+    pub nightmode_enabled: bool,
+    /// Hour and minute.
+    pub nightmode_start_time: [u8; 2],
+    /// Hour and minute.
+    pub nightmode_end_time: [u8; 2],
+    #[br(map = flag)]
+    pub nightmode_auto_lock_enabled: bool,
+    #[br(map = flag)]
+    pub nightmode_auto_unlock_disabled: bool,
+    #[br(map = flag)]
+    pub nightmode_immediate_lock_on_start: bool,
+    #[br(map = flag)]
+    pub auto_lock_enabled: bool,
+
+    // The remaining fields were added with later generations.
+    /// 0: disabled, 1: enabled, `0xff`: not supported.
+    #[br(try)]
+    pub immediate_auto_lock_enabled: Option<u8>,
+    #[br(try)]
+    pub auto_update_enabled: Option<u8>,
+    /// Smart Lock Ultra only. 0: standard, 1: insane, 2: gentle.
+    #[br(try)]
+    pub motor_speed: Option<u8>,
+    /// Smart Lock Ultra only.
+    #[br(try)]
+    pub slow_speed_during_nightmode: Option<u8>,
+    /// Whatever follows, undecoded.
+    #[br(parse_with = until_eof)]
+    pub extra: Vec<u8>,
+}
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
+pub enum ButtonAction {
+    NoAction = 0x00,
+    Intelligent = 0x01,
+    Unlock = 0x02,
+    Lock = 0x03,
+    Unlatch = 0x04,
+    LockNGo = 0x05,
+    ShowStatus = 0x06,
+}
+#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
+#[br(repr = u8)]
+pub enum BatteryType {
+    Alkali = 0x00,
+    Accumulators = 0x01,
+    Lithium = 0x02,
+}
+impl Message for AdvancedConfig {
+    const CMD: CommandId = CommandId::AdvancedConfig;
+}
+
+#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[br(little)]
+pub struct BatteryReport {
+    /// Energy used by the last lock action, in mWs.
+    pub battery_drain: u16,
+    /// In mV.
+    pub battery_voltage: u16,
+    #[br(map = flag)]
+    pub battery_critical: bool,
+    /// The last lock action, or 0 if there was none.
+    pub lock_action: u8,
+    /// Voltage at the start of the last lock action, in mV.
+    pub start_voltage: u16,
+    /// Lowest voltage during the last lock action, in mV.
+    pub lowest_voltage: u16,
+    /// Distance turned during the last lock action, in degrees.
+    pub lock_distance: u16,
+    /// Die temperature at the start of the last lock action.
+    pub start_temperature: i8,
+    /// Highest motor current during the last lock action, in mA.
+    pub max_turn_current: u16,
+    /// In mΩ.
+    pub battery_resistance: u16,
+}
+impl Message for BatteryReport {
+    const CMD: CommandId = CommandId::BatteryReport;
 }
 
 /// What the lock sends while it carries out a lock action.

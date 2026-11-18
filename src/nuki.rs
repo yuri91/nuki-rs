@@ -311,18 +311,33 @@ impl Nuki {
         let req = message::RequestData {
             command: CommandId::KeyturnerStates,
         };
-        let resp: message::KeyturnerStates = self.send(&req).await?;
-
-        Ok(resp)
+        self.send(&req).await
     }
-    pub async fn lock_action(&mut self, action: message::LockActionKind) -> Result<()> {
-        log::info!("Requesting lock action {action:?}");
+    /// Asks the lock for a nonce, which the next command has to carry.
+    async fn challenge(&mut self) -> Result<[u8; 32]> {
         let req = message::RequestData {
             command: CommandId::Challenge,
         };
         let resp: message::Challenge = self.send(&req).await?;
-
-        let nonce = resp.nonce;
+        Ok(resp.nonce)
+    }
+    pub async fn read_battery_report(&mut self) -> Result<message::BatteryReport> {
+        let req = message::RequestData {
+            command: CommandId::BatteryReport,
+        };
+        self.send(&req).await
+    }
+    pub async fn read_config(&mut self) -> Result<message::Config> {
+        let nonce = self.challenge().await?;
+        self.send(&message::RequestConfig { nonce }).await
+    }
+    pub async fn read_advanced_config(&mut self) -> Result<message::AdvancedConfig> {
+        let nonce = self.challenge().await?;
+        self.send(&message::RequestAdvancedConfig { nonce }).await
+    }
+    pub async fn lock_action(&mut self, action: message::LockActionKind) -> Result<()> {
+        log::info!("Requesting lock action {action:?}");
+        let nonce = self.challenge().await?;
         let req = message::LockAction {
             lock_action: action,
             app_id: APP_ID,
