@@ -499,16 +499,20 @@ fn advanced_config_decoding() {
 
 #[test]
 fn battery_report_decoding() {
+    // As sent by a Smart Lock 3.0 (firmware 3.9.5).
     let msg: message::BatteryReport =
-        message::decode(&with_crc("11002003701700027017A8166801EC0A006400")).unwrap();
-    assert_eq!(msg.battery_drain, 800);
-    assert_eq!(msg.battery_voltage, 6000);
-    assert!(!msg.battery_critical);
-    assert_eq!(msg.lock_action, 2);
-    assert_eq!(msg.lowest_voltage, 5800);
-    assert_eq!(msg.lock_distance, 360);
-    assert_eq!(msg.start_temperature, -20);
-    assert_eq!(msg.battery_resistance, 100);
+        message::decode(&with_crc("1100101882159003AB15110E97001248089803")).unwrap();
+    assert_eq!(msg.battery_drain, 6160);
+    assert_eq!(msg.battery_voltage, 5506);
+    assert!(!msg.battery_critical && !msg.battery_charging);
+    assert_eq!(msg.battery_percentage, 72);
+    assert_eq!(msg.lock_action, 3);
+    assert_eq!(msg.start_voltage, 5547);
+    assert_eq!(msg.lowest_voltage, 3601);
+    assert_eq!(msg.lock_distance, 151);
+    assert_eq!(msg.start_temperature, 18);
+    assert_eq!(msg.max_turn_current, 2120);
+    assert_eq!(msg.battery_resistance, 920);
 }
 
 #[test]

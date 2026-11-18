@@ -475,15 +475,26 @@ impl Message for AdvancedConfig {
     const CMD: CommandId = CommandId::AdvancedConfig;
 }
 
-#[derive(BinRead, PartialEq, Eq, Clone, Debug)]
+#[binread]
+#[derive(PartialEq, Eq, Clone, Debug)]
 #[br(little)]
 pub struct BatteryReport {
     /// Energy used by the last lock action, in mWs.
     pub battery_drain: u16,
     /// In mV.
     pub battery_voltage: u16,
-    #[br(map = flag)]
+
+    // The specification describes a plain flag here, but a Smart Lock 3.0
+    // sends the same bit field as in the keyturner states.
+    #[br(temp)]
+    critical_battery_state: u8,
+    #[br(calc = critical_battery_state & 0x01 == 0x01)]
     pub battery_critical: bool,
+    #[br(calc = critical_battery_state & 0x02 == 0x02)]
+    pub battery_charging: bool,
+    #[br(calc = (critical_battery_state & 0xfc) >> 1)]
+    pub battery_percentage: u8,
+
     /// The last lock action, or 0 if there was none.
     pub lock_action: u8,
     /// Voltage at the start of the last lock action, in mV.
