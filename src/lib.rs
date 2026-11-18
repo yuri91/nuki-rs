@@ -18,9 +18,11 @@
 pub mod command;
 mod crc;
 mod crypto;
+mod error;
 pub mod message;
 mod nuki;
 #[cfg(test)]
 mod spec_tests;
 
+pub use error::{Error, ErrorCode, Result};
 pub use nuki::{AuthState, Nuki};

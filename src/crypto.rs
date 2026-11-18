@@ -15,7 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use anyhow::Context;
+use crate::error::{Error, Result};
 use dryoc::classic::crypto_box::{crypto_box_beforenm, crypto_box_keypair};
 use dryoc::classic::crypto_secretbox::{
     crypto_secretbox_easy, crypto_secretbox_keygen, crypto_secretbox_open_easy,
@@ -56,19 +56,19 @@ pub fn verify_h1<'a>(
     data: impl IntoIterator<Item = &'a [u8]>,
     key: &Key,
     authenticator: &[u8; 32],
-) -> anyhow::Result<()> {
+) -> Result<()> {
     h1_state(data, key)
         .verify(authenticator)
-        .map_err(|_| anyhow::anyhow!("Authenticator mismatch"))
+        .map_err(|_| Error::BadAuthenticator)
 }
 
 /// The spec's `kdf1(dh1(sk, pk))`: X25519 followed by HSalsa20 with a zero
 /// nonce, which is exactly NaCl's `crypto_box_beforenm`.
-pub fn get_shared_key(local_priv: &SecretKey, remote_pub: &PublicKey) -> anyhow::Result<Key> {
+pub fn get_shared_key(local_priv: &SecretKey, remote_pub: &PublicKey) -> Result<Key> {
     Ok(crypto_box_beforenm(remote_pub, local_priv)?)
 }
 
-pub fn encrypt(buf: &mut Vec<u8>, message: &[u8], nonce: &Nonce, key: &Key) -> anyhow::Result<()> {
+pub fn encrypt(buf: &mut Vec<u8>, message: &[u8], nonce: &Nonce, key: &Key) -> Result<()> {
     let start = buf.len();
     buf.resize(start + message.len() + CRYPTO_SECRETBOX_MACBYTES, 0);
     let ciphertext = &mut buf[start..];
@@ -76,11 +76,11 @@ pub fn encrypt(buf: &mut Vec<u8>, message: &[u8], nonce: &Nonce, key: &Key) -> a
     Ok(())
 }
 
-pub fn decrypt(ciphertext: &[u8], nonce: &Nonce, key: &Key) -> anyhow::Result<Vec<u8>> {
+pub fn decrypt(ciphertext: &[u8], nonce: &Nonce, key: &Key) -> Result<Vec<u8>> {
     let len = ciphertext
         .len()
         .checked_sub(CRYPTO_SECRETBOX_MACBYTES)
-        .context("Ciphertext too short to hold a MAC")?;
+        .ok_or(Error::Truncated)?;
     let mut msg = vec![0; len];
     crypto_secretbox_open_easy(&mut msg, ciphertext, nonce, key)?;
     Ok(msg)

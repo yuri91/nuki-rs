@@ -15,21 +15,21 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use crate::error::{Error, Result};
 use crc::{CRC_16_IBM_3740, Crc};
 
 // CRC-16/CCITT-FALSE: polynomial 0x1021, initial value 0xFFFF.
 const CRC16: Crc<u16> = Crc::<u16>::new(&CRC_16_IBM_3740);
 
-pub fn unwrap(payload: &[u8]) -> anyhow::Result<&[u8]> {
+pub fn unwrap(payload: &[u8]) -> Result<&[u8]> {
     let Some((data, crc)) = payload.split_last_chunk::<2>() else {
-        anyhow::bail!("Message too short to hold a CRC: {payload:x?}");
+        return Err(Error::Truncated);
     };
-    let crc = u16::from_le_bytes(*crc);
-    let crc_check = CRC16.checksum(data);
-    anyhow::ensure!(
-        crc == crc_check,
-        "Wrong crc! computed: {crc_check:x}, found: {crc:x}"
-    );
+    let found = u16::from_le_bytes(*crc);
+    let computed = CRC16.checksum(data);
+    if computed != found {
+        return Err(Error::Crc { computed, found });
+    }
     Ok(data)
 }
 pub fn wrap(data: &mut Vec<u8>) {

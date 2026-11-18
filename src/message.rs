@@ -15,7 +15,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use anyhow::{Context, Result, bail, ensure};
 use binrw::helpers::until_eof;
 use binrw::io::{Cursor, NoSeek};
 use binrw::{BinRead, BinResult, BinWrite, binread};
@@ -24,6 +23,7 @@ use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
 use crate::command::{self, CommandId};
 use crate::crc;
 use crate::crypto;
+use crate::error::{Error, ErrorCode, Result};
 
 pub trait Message: std::fmt::Debug {
     const CMD: CommandId;
@@ -46,7 +46,8 @@ impl<M: Message + for<'a> BinRead<Args<'a> = ()>> Decode for M {
 #[derive(BinRead, PartialEq, Eq, Clone, Debug)]
 #[br(little)]
 pub struct ErrorReport {
-    pub error_code: i8,
+    #[br(map = |code: u8| ErrorCode::from(code))]
+    pub error_code: ErrorCode,
     pub command: CommandId,
 }
 impl Message for ErrorReport {
@@ -280,21 +281,31 @@ impl Decode for LockActionUpdate {
 fn decode_inner<M: Decode>(data: &[u8]) -> Result<M> {
     log::trace!("Plaintext: {data:02x?}");
     let mut cur = Cursor::new(data);
-    let cmd = command::parse(u16::read_le(&mut cur)?)?;
-    let msg = match M::decode_body(cmd, &mut cur) {
-        Some(msg) => msg.with_context(|| format!("Invalid {cmd} message: {data:02x?}"))?,
-        None if cmd == ErrorReport::CMD => {
-            let err = ErrorReport::read_le(&mut cur)?;
-            bail!(
-                "Error report! code: 0x{:x?}, cmd: {}",
-                err.error_code,
-                err.command
-            );
-        }
-        None => bail!("Unexpected command: {cmd}"),
+    let cmd = u16::read_le(&mut cur).map_err(|_| Error::Truncated)?;
+    let cmd = command::parse(cmd)?;
+    let invalid = |source| Error::InvalidMessage {
+        command: cmd,
+        data: data.to_vec(),
+        source,
     };
-    let rest = &data[cur.position() as usize..];
-    ensure!(rest.is_empty(), "Unexpected extra bytes: {rest:x?}");
+    let msg = match M::decode_body(cmd, &mut cur) {
+        Some(msg) => msg.map_err(invalid)?,
+        None if cmd == ErrorReport::CMD => {
+            let report = ErrorReport::read_le(&mut cur).map_err(invalid)?;
+            return Err(Error::Rejected {
+                code: report.error_code,
+                command: report.command,
+            });
+        }
+        None => return Err(Error::UnexpectedCommand(cmd)),
+    };
+    let decoded = cur.position() as usize;
+    if decoded != data.len() {
+        return Err(Error::Length {
+            expected: decoded,
+            received: data.len(),
+        });
+    }
     Ok(msg)
 }
 
@@ -357,16 +368,10 @@ pub fn plain_complete(buf: &[u8]) -> Result<bool> {
         CommandId::AuthorizationId => 32 + 4 + 16 + 32,
         CommandId::Status => 1,
         CommandId::ErrorReport => 1 + 2,
-        _ => bail!("Unexpected unencrypted command: {cmd}"),
+        _ => return Err(Error::UnexpectedCommand(cmd)),
     };
     // Command identifier, payload and CRC.
-    let total = 2 + payload_len + 2;
-    ensure!(
-        buf.len() <= total,
-        "Inconsistent length! expected: {total}, received: {}",
-        buf.len()
-    );
-    Ok(buf.len() == total)
+    complete(buf, 2 + payload_len + 2)
 }
 
 /// Whether `buf`, the indications received so far, holds a whole encrypted
@@ -376,38 +381,45 @@ pub fn encrypted_complete(buf: &[u8]) -> Result<bool> {
         return Ok(false);
     };
     let len = u16::from_le_bytes([header[28], header[29]]) as usize;
-    let total = ENCRYPTED_HEADER_LEN + len;
-    ensure!(
-        buf.len() <= total,
-        "Inconsistent length! expected: {total}, received: {}",
-        buf.len()
-    );
-    Ok(buf.len() == total)
+    complete(buf, ENCRYPTED_HEADER_LEN + len)
+}
+
+/// Whether all `expected` bytes of a message have arrived in `buf`.
+fn complete(buf: &[u8], expected: usize) -> Result<bool> {
+    if buf.len() > expected {
+        return Err(Error::Length {
+            expected,
+            received: buf.len(),
+        });
+    }
+    Ok(buf.len() == expected)
 }
 
 pub fn decrypt<M: Decode>(payload: &[u8], auth_id: u32, key: &crypto::Key) -> Result<M> {
     let mut cur = Cursor::new(payload);
-    let header = EncryptedHeader::read(&mut cur)?;
-    ensure!(
-        header.auth_id == auth_id,
-        "Message for another auth_id! expected: {auth_id}, found: {}",
-        header.auth_id
-    );
+    let header = EncryptedHeader::read(&mut cur).map_err(|_| Error::Truncated)?;
+    if header.auth_id != auth_id {
+        return Err(Error::AuthId {
+            expected: auth_id,
+            found: header.auth_id,
+        });
+    }
     let encrypted = &payload[cur.position() as usize..];
-    ensure!(
-        header.len as usize == encrypted.len(),
-        "Inconsistent length! outer: {}, inner: {}",
-        header.len,
-        encrypted.len()
-    );
+    if header.len as usize != encrypted.len() {
+        return Err(Error::Length {
+            expected: header.len as usize,
+            received: encrypted.len(),
+        });
+    }
     let plain = crypto::decrypt(encrypted, &header.nonce, key)?;
     let data = crc::unwrap(&plain)?;
     let mut cur = Cursor::new(data);
-    let auth_id_inner = u32::read_le(&mut cur)?;
-    ensure!(
-        auth_id_inner == header.auth_id,
-        "Inconsistent auth_id! outer: {}, inner: {auth_id_inner}",
-        header.auth_id
-    );
+    let auth_id_inner = u32::read_le(&mut cur).map_err(|_| Error::Truncated)?;
+    if auth_id_inner != header.auth_id {
+        return Err(Error::AuthId {
+            expected: header.auth_id,
+            found: auth_id_inner,
+        });
+    }
     decode_inner(&data[cur.position() as usize..])
 }

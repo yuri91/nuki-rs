@@ -19,8 +19,8 @@
 //! Nuki Smart Lock Bluetooth API specification (v2.3.1).
 
 use crate::command::CommandId;
+use crate::{Error, ErrorCode, Result};
 use crate::{crc, crypto, message};
-use anyhow::Result;
 
 fn hex<const N: usize>(s: &str) -> [u8; N] {
     hex_vec(s).try_into().expect("wrong length")
@@ -208,22 +208,66 @@ fn door_sensor_states() {
 
 #[test]
 fn decoding_errors() {
-    let err = |s: &str| {
-        message::decode::<message::Status>(&with_crc(s))
-            .unwrap_err()
-            .to_string()
-    };
+    let err = |s: &str| message::decode::<message::Status>(&with_crc(s)).unwrap_err();
     // K_ERROR_BAD_NONCE reported for a Lock Action
+    let rejected = err("1200220D00");
+    assert!(matches!(
+        rejected,
+        Error::Rejected {
+            code: ErrorCode::BadNonce,
+            command: CommandId::LockAction
+        }
+    ));
     assert_eq!(
-        err("1200220D00"),
-        "Error report! code: 0x22, cmd: LockAction"
+        rejected.to_string(),
+        "the Smart Lock rejected LockAction: the nonce is wrong or was already used (0x22)"
     );
-    assert_eq!(err("0400"), "Unexpected command: Challenge");
-    assert_eq!(err("0E000001"), "Unexpected extra bytes: [1]");
-    assert_eq!(err("FF7F00"), "Unknown command: 7fff");
-    // The binrw error with the details is kept as the cause.
-    assert_eq!(err("0E0007"), "Invalid Status message: [0e, 00, 07]");
-    assert_eq!(err("0E00"), "Invalid Status message: [0e, 00]");
+    // A code that is not in the specification is preserved.
+    assert!(matches!(
+        err("12007B0D00"),
+        Error::Rejected {
+            code: ErrorCode::Other(0x7b),
+            ..
+        }
+    ));
+    assert!(matches!(
+        err("0400"),
+        Error::UnexpectedCommand(CommandId::Challenge)
+    ));
+    assert!(matches!(
+        err("0E000001"),
+        Error::Length {
+            expected: 3,
+            received: 4
+        }
+    ));
+    assert!(matches!(err("FF7F00"), Error::UnknownCommand(0x7fff)));
+    assert_eq!(err("FF7F00").to_string(), "unknown command 0x7fff");
+    // An invalid field value and a missing field; binrw's error is the source.
+    for invalid in ["0E0007", "0E00"] {
+        let err = err(invalid);
+        assert!(matches!(
+            err,
+            Error::InvalidMessage {
+                command: CommandId::Status,
+                ..
+            }
+        ));
+        assert!(std::error::Error::source(&err).is_some());
+    }
+    assert_eq!(
+        err("0E0007").to_string(),
+        "invalid Status message: [0e, 00, 07]"
+    );
+    // A wrong CRC.
+    let err = message::decode::<message::Status>(&hex_vec("0E00000000")).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::Crc {
+            computed: 0xd79d,
+            found: 0
+        }
+    ));
 }
 
 // "Authorize App" example, steps 16-21.
@@ -328,10 +372,13 @@ fn decrypt_checks_auth_id() {
     let payload = hex_vec(&KEYTURNER_STATES_CHUNKS.concat());
     let err = message::decrypt::<message::KeyturnerStates>(&payload, 3, &hex(SESSION_SHARED))
         .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "Message for another auth_id! expected: 3, found: 2"
-    );
+    assert!(matches!(
+        err,
+        Error::AuthId {
+            expected: 3,
+            found: 2
+        }
+    ));
 }
 
 #[test]
@@ -352,14 +399,17 @@ fn lock_action_updates() {
         panic!("expected keyturner states");
     };
     assert_eq!(states.lock_state, message::LockState::Unlocking);
-    assert_eq!(
-        decode("1200220D00").unwrap_err().to_string(),
-        "Error report! code: 0x22, cmd: LockAction"
-    );
-    assert_eq!(
-        decode("0400").unwrap_err().to_string(),
-        "Unexpected command: Challenge"
-    );
+    assert!(matches!(
+        decode("1200220D00").unwrap_err(),
+        Error::Rejected {
+            code: ErrorCode::BadNonce,
+            command: CommandId::LockAction
+        }
+    ));
+    assert!(matches!(
+        decode("0400").unwrap_err(),
+        Error::UnexpectedCommand(CommandId::Challenge)
+    ));
 }
 
 #[test]

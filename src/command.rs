@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use crate::error::Error;
 use binrw::io::Cursor;
 use binrw::{BinRead, binrw};
 
@@ -76,9 +77,8 @@ pub enum CommandId {
     SimpleLockAction = 0x0100,
 }
 
-pub fn parse(cmd: u16) -> anyhow::Result<CommandId> {
-    CommandId::read_le(&mut Cursor::new(cmd.to_le_bytes()))
-        .map_err(|_| anyhow::anyhow!("Unknown command: {cmd:x}"))
+pub fn parse(cmd: u16) -> Result<CommandId, Error> {
+    CommandId::read_le(&mut Cursor::new(cmd.to_le_bytes())).map_err(|_| Error::UnknownCommand(cmd))
 }
 
 impl std::fmt::Display for CommandId {

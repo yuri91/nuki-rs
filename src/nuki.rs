@@ -17,6 +17,7 @@
 
 use crate::command::CommandId;
 use crate::crypto;
+use crate::error::{Error, Result};
 use crate::message;
 use btleplug::api::Characteristic;
 use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType};
@@ -25,8 +26,6 @@ use futures_util::stream::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use uuid::{Uuid, uuid};
-
-use anyhow::{Context, Result, bail};
 
 type NotificationStream = Pin<Box<dyn Stream<Item = btleplug::api::ValueNotification> + Send>>;
 
@@ -63,7 +62,7 @@ impl NukiInner {
 
         // get the first bluetooth adapter
         let adapters = manager.adapters().await?;
-        let central = adapters.into_iter().next().context("cannot find adapter")?;
+        let central = adapters.into_iter().next().ok_or(Error::NoAdapter)?;
 
         let mut events = central.events().await?;
         // start scanning for devices
@@ -86,13 +85,13 @@ impl NukiInner {
         let keyturner_pairing = chars
             .iter()
             .find(|c| c.uuid == KEYTURNER_PAIRING_GDIO)
-            .context("cannot find Keyturner Pairing Service GDIO")?
+            .ok_or(Error::MissingCharacteristic("Keyturner Pairing GDIO"))?
             .clone();
         p.subscribe(&keyturner_pairing).await?;
         let keyturner = chars
             .iter()
             .find(|c| c.uuid == KEYTURNER_USDIO)
-            .context("cannot find Keyturner Service USDIO")?
+            .ok_or(Error::MissingCharacteristic("Keyturner USDIO"))?
             .clone();
         p.subscribe(&keyturner).await?;
         let stream = p.notifications().await?;
@@ -126,7 +125,7 @@ impl NukiInner {
                 buf.len()
             );
         }
-        bail!("Unexpected stream end");
+        Err(Error::Disconnected)
     }
 }
 impl NukiUnpaired {
@@ -216,8 +215,7 @@ impl NukiUnpaired {
             ],
             &shared_key,
             &resp.authenticator,
-        )
-        .context("The Smart Lock failed to authenticate itself")?;
+        )?;
 
         let authenticator = crypto::h1([&auth_id_bytes[..], &nonce_nuki3[..]], &shared_key);
 
@@ -228,7 +226,7 @@ impl NukiUnpaired {
         let resp: message::Status = self.send(&req).await?;
 
         if resp.status != message::StatusKind::Complete {
-            bail!("Unexpected final status: {:?}", resp.status);
+            return Err(Error::UnexpectedStatus(resp.status));
         }
         log::info!("Paired with authorization id {auth_id}");
         Ok(Nuki {
@@ -335,5 +333,5 @@ async fn wait_for_nuki(central: &Adapter, events: &mut CentralStream) -> Result<
             return Ok(p);
         }
     }
-    bail!("Cannot find nuki adapter")
+    Err(Error::NotFound)
 }
