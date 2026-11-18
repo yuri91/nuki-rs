@@ -578,3 +578,44 @@ fn verify_security_pin_encoding() {
     assert_eq!(buf[34..36], [0xD2, 0x04]);
     assert_eq!(buf.len(), 2 + 32 + 2 + 2);
 }
+
+/// Unchanged settings go back to the lock as they came, without the fields
+/// that cannot be set.
+#[test]
+fn set_config_round_trip() {
+    let config: message::Config = message::decode(&with_crc(CONFIG)).unwrap();
+    let sent = message::encode(&message::SetConfig {
+        settings: config.settings(),
+        nonce: hex::<32>(NONCE_A),
+        security_pin: 1234,
+    });
+    let expected = format!(
+        "1300{}{}{}{}{NONCE_A}D204",
+        &CONFIG[12..102],  // Name to LED brightness.
+        &CONFIG[116..122], // Timezone offset and DST mode.
+        &CONFIG[124..134], // Fob actions to advertising mode.
+        &CONFIG[148..152], // Timezone id.
+    );
+    assert_eq!(sent, with_crc(&expected));
+}
+
+#[test]
+fn set_config_name() {
+    let config: message::Config = message::decode(&with_crc(CONFIG)).unwrap();
+    let encode = |name: &str| {
+        let mut settings = config.settings();
+        settings.name = name.to_owned();
+        message::encode(&message::SetConfig {
+            settings,
+            nonce: [0; 32],
+            security_pin: 0,
+        })
+    };
+    let sent = encode("Back");
+    assert_eq!(sent[2..6], *b"Back");
+    assert_eq!(sent[6..34], [0; 28]);
+    // A name that is too long is cut without splitting a character.
+    let sent = encode(&format!("{}\u{e8}", "x".repeat(31)));
+    assert_eq!(sent[2..33], [b'x'; 31]);
+    assert_eq!(sent[33], 0);
+}

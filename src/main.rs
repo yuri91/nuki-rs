@@ -22,7 +22,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand};
-use nuki_smart_lock::message::{AdvancedSettings, BatteryType, ButtonAction, LockActionKind};
+use nuki_smart_lock::message::{
+    AdvancedSettings, AdvertisingMode, BatteryType, ButtonAction, ConfigSettings, DstMode,
+    FobAction, LockActionKind, NAME_LEN,
+};
 use nuki_smart_lock::{AuthState, Nuki};
 use serde::{Deserialize, Serialize};
 
@@ -106,10 +109,100 @@ enum LockCommand {
 enum AdminCommand {
     /// Restart the lock
     Reboot,
+    /// Change the configuration of a lock, and print the result
+    ///
+    /// Settings that are not given keep their value.
+    SetConfig(ConfigArgs),
     /// Change the advanced configuration of a lock, and print the result
     ///
     /// Settings that are not given keep their value.
     SetAdvancedConfig(AdvancedArgs),
+}
+
+/// The settings that can be changed, named like the fields they set.
+#[derive(clap::Args, Default, PartialEq)]
+struct ConfigArgs {
+    /// The name of the lock as the Nuki app shows it, at most 32 bytes
+    // Not to be confused with the global --name, which picks the profile.
+    #[arg(id = "lock_name", long = "lock-name", value_name = "NAME", value_parser = parse_lock_name)]
+    name: Option<String>,
+    /// The latitude of the lock's position
+    #[arg(long, value_name = "DEGREES", allow_negative_numbers = true)]
+    latitude: Option<f32>,
+    /// The longitude of the lock's position
+    #[arg(long, value_name = "DEGREES", allow_negative_numbers = true)]
+    longitude: Option<f32>,
+    /// Whether unlocking also pulls the latch
+    #[arg(long, value_name = "BOOL")]
+    auto_unlatch: Option<bool>,
+    /// Whether the button can put the lock in pairing mode
+    #[arg(long, value_name = "BOOL")]
+    pairing_enabled: Option<bool>,
+    /// Whether the button works
+    #[arg(long, value_name = "BOOL")]
+    button_enabled: Option<bool>,
+    /// Whether the LED flashes while the door is unlocked
+    #[arg(long, value_name = "BOOL")]
+    led_enabled: Option<bool>,
+    /// The brightness of the LED, from 0 (off) to 5
+    #[arg(long, value_name = "LEVEL", value_parser = clap::value_parser!(u8).range(0..=5))]
+    led_brightness: Option<u8>,
+    /// The offset of the lock's time from UTC, in minutes
+    #[arg(long, value_name = "MINUTES", allow_negative_numbers = true)]
+    timezone_offset: Option<i16>,
+    /// Daylight saving time: disabled or european
+    #[arg(long, value_name = "MODE", value_parser = parse_dst_mode)]
+    dst_mode: Option<DstMode>,
+    /// What one press of a Nuki Fob does
+    #[arg(long, value_name = "ACTION", value_parser = parse_fob_action)]
+    fob_action_1: Option<FobAction>,
+    /// What two presses of a Nuki Fob do
+    #[arg(long, value_name = "ACTION", value_parser = parse_fob_action)]
+    fob_action_2: Option<FobAction>,
+    /// What three presses of a Nuki Fob do
+    #[arg(long, value_name = "ACTION", value_parser = parse_fob_action)]
+    fob_action_3: Option<FobAction>,
+    /// Whether locking turns the key only once
+    #[arg(long, value_name = "BOOL")]
+    single_lock: Option<bool>,
+    /// How often the lock advertises itself: automatic, normal, slow or slowest
+    #[arg(long, value_name = "MODE", value_parser = parse_advertising_mode)]
+    advertising_mode: Option<AdvertisingMode>,
+    /// The timezone, as an id from the list in the Bluetooth API specification
+    #[arg(long, value_name = "ID")]
+    timezone_id: Option<u16>,
+}
+
+/// Sets the fields of `$settings` for which `$args` has a value.
+macro_rules! apply {
+    ($args:ident to $settings:ident: $($field:ident),* $(,)?) => {
+        $(if let Some(value) = $args.$field {
+            $settings.$field = value;
+        })*
+    };
+}
+
+impl ConfigArgs {
+    fn apply(self, settings: &mut ConfigSettings) {
+        apply!(self to settings:
+            name,
+            latitude,
+            longitude,
+            auto_unlatch,
+            pairing_enabled,
+            button_enabled,
+            led_enabled,
+            led_brightness,
+            timezone_offset,
+            dst_mode,
+            fob_action_1,
+            fob_action_2,
+            fob_action_3,
+            single_lock,
+            advertising_mode,
+            timezone_id,
+        );
+    }
 }
 
 /// The advanced settings that can be changed, named like the fields they set.
@@ -167,14 +260,7 @@ struct AdvancedArgs {
 
 impl AdvancedArgs {
     fn apply(self, settings: &mut AdvancedSettings) {
-        macro_rules! apply {
-            ($($field:ident),* $(,)?) => {
-                $(if let Some(value) = self.$field {
-                    settings.$field = value;
-                })*
-            };
-        }
-        apply!(
+        apply!(self to settings:
             lock_n_go_timeout,
             single_button_press_action,
             double_button_press_action,
@@ -219,6 +305,42 @@ fn parse_lock_id(id: &str) -> Result<String, String> {
         return Err("expected 8 hexadecimal digits, like 2E5F0EFC".into());
     }
     Ok(id.to_ascii_uppercase())
+}
+
+fn parse_lock_name(name: &str) -> Result<String, String> {
+    if name.is_empty() || name.len() > NAME_LEN {
+        return Err(format!("expected 1 to {NAME_LEN} bytes"));
+    }
+    Ok(name.to_owned())
+}
+
+fn parse_dst_mode(s: &str) -> Result<DstMode, String> {
+    match s {
+        "disabled" => Ok(DstMode::Disabled),
+        "european" => Ok(DstMode::European),
+        _ => Err("expected disabled or european".into()),
+    }
+}
+
+fn parse_fob_action(s: &str) -> Result<FobAction, String> {
+    match s {
+        "no-action" => Ok(FobAction::NoAction),
+        "unlock" => Ok(FobAction::Unlock),
+        "lock" => Ok(FobAction::Lock),
+        "lock-n-go" => Ok(FobAction::LockNGo),
+        "intelligent" => Ok(FobAction::Intelligent),
+        _ => Err("expected no-action, unlock, lock, lock-n-go or intelligent".into()),
+    }
+}
+
+fn parse_advertising_mode(s: &str) -> Result<AdvertisingMode, String> {
+    match s {
+        "automatic" => Ok(AdvertisingMode::Automatic),
+        "normal" => Ok(AdvertisingMode::Normal),
+        "slow" => Ok(AdvertisingMode::Slow),
+        "slowest" => Ok(AdvertisingMode::Slowest),
+        _ => Err("expected automatic, normal, slow or slowest".into()),
+    }
 }
 
 fn parse_battery_type(s: &str) -> Result<BatteryType, String> {
@@ -401,6 +523,12 @@ async fn run(nuki: &mut Nuki, command: LockCommand) -> Result<()> {
 async fn run_admin(nuki: &mut Nuki, pin: u16, command: AdminCommand) -> Result<()> {
     match command {
         AdminCommand::Reboot => nuki.reboot(pin).await?,
+        AdminCommand::SetConfig(args) => {
+            let mut settings = nuki.read_config().await?.settings();
+            args.apply(&mut settings);
+            nuki.set_config(pin, settings).await?;
+            println!("{:#?}", nuki.read_config().await?);
+        }
         AdminCommand::SetAdvancedConfig(args) => {
             let mut settings = nuki.read_advanced_config().await?.settings;
             args.apply(&mut settings);
@@ -459,6 +587,13 @@ async fn main() -> Result<()> {
         command => {
             let name = resolve_name(cli.name, &profile_names()?)?;
             let mut profile = load_profile(&name)?;
+            let nothing_to_change = match &command {
+                Command::Admin(AdminCommand::SetConfig(args)) => *args == ConfigArgs::default(),
+                Command::Admin(AdminCommand::SetAdvancedConfig(args)) => {
+                    *args == AdvancedArgs::default()
+                }
+                _ => false,
+            };
             match command {
                 Command::Pair { .. } | Command::List => unreachable!("handled above"),
                 Command::Pin { new_pin: None, .. } => {
@@ -483,16 +618,15 @@ async fn main() -> Result<()> {
                 Command::Lock(command) => {
                     with_lock(&profile, async |nuki| run(nuki, command).await).await
                 }
-                Command::Admin(AdminCommand::SetAdvancedConfig(args))
-                    if args == AdvancedArgs::default() =>
-                {
-                    Cli::command()
-                        .error(
-                            ErrorKind::MissingRequiredArgument,
-                            "give at least one setting to change, see --help",
-                        )
-                        .exit()
-                }
+                Command::Admin(
+                    AdminCommand::SetConfig(ConfigArgs { .. })
+                    | AdminCommand::SetAdvancedConfig(AdvancedArgs { .. }),
+                ) if nothing_to_change => Cli::command()
+                    .error(
+                        ErrorKind::MissingRequiredArgument,
+                        "give at least one setting to change, see --help",
+                    )
+                    .exit(),
                 Command::Admin(command) => {
                     let Some(pin) = cli.pin.or(profile.pin) else {
                         Cli::command()
@@ -611,5 +745,63 @@ mod tests {
         assert_eq!(args.battery_type, Some(BatteryType::Accumulators));
         assert_eq!(args.nightmode_enabled, Some(false));
         assert_eq!(args.auto_lock_timeout, None);
+    }
+
+    #[test]
+    fn config_args() {
+        let parse = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["nuki-smart-lock", "set-config"], args].concat());
+            match cli.map(|c| c.command) {
+                Ok(Command::Admin(AdminCommand::SetConfig(args))) => Some(args),
+                _ => None,
+            }
+        };
+        assert!(
+            parse(&[]).unwrap() == ConfigArgs::default(),
+            "nothing to change"
+        );
+        for bad in [
+            &["--led-brightness", "6"][..],
+            &["--lock-name", ""],
+            &["--lock-name", &"x".repeat(33)],
+            &["--dst-mode", "american"],
+        ] {
+            assert!(parse(bad).is_none(), "{bad:?}");
+        }
+        let args = parse(&[
+            "--lock-name",
+            "Back door",
+            "--longitude",
+            "-10.5",
+            "--timezone-offset",
+            "-60",
+            "--led-enabled",
+            "false",
+        ])
+        .unwrap();
+        assert_eq!(args.name.as_deref(), Some("Back door"));
+        assert_eq!(args.longitude, Some(-10.5));
+        assert_eq!(args.timezone_offset, Some(-60));
+        assert_eq!(args.led_enabled, Some(false));
+        assert_eq!(args.latitude, None);
+
+        // The name of the lock and the name of the profile are different things.
+        let cli = Cli::try_parse_from(["nuki-smart-lock", "set-config", "--lock-name", "Back"]);
+        assert_eq!(cli.ok().unwrap().name, None);
+        let cli = Cli::try_parse_from([
+            "nuki-smart-lock",
+            "set-config",
+            "--lock-name",
+            "Back",
+            "--name",
+            "main",
+        ])
+        .ok()
+        .unwrap();
+        assert_eq!(cli.name.as_deref(), Some("main"));
+        let Command::Admin(AdminCommand::SetConfig(args)) = cli.command else {
+            panic!("did not parse");
+        };
+        assert_eq!(args.name.as_deref(), Some("Back"));
     }
 }

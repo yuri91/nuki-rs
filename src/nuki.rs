@@ -351,6 +351,23 @@ impl Nuki {
             }
         }
     }
+    /// Replaces the changeable part of the configuration. Start from the
+    /// [`settings`](message::Config::settings) of [`Nuki::read_config`], as
+    /// nothing can be left out.
+    pub async fn set_config(
+        &mut self,
+        security_pin: u16,
+        settings: message::ConfigSettings,
+    ) -> Result<()> {
+        log::info!("Changing the configuration");
+        let nonce = self.challenge().await?;
+        let req = message::SetConfig {
+            settings,
+            nonce,
+            security_pin,
+        };
+        self.send_acknowledged(&req).await
+    }
     /// Replaces the changeable part of the advanced configuration. Start from
     /// the settings in [`Nuki::read_advanced_config`], as nothing can be left out.
     pub async fn set_advanced_config(

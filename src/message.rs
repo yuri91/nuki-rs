@@ -74,6 +74,19 @@ fn flag(byte: u8) -> bool {
     byte != 0
 }
 
+/// The longest name the lock can hold, in bytes.
+pub const NAME_LEN: usize = 32;
+
+fn unname(name: &String) -> [u8; NAME_LEN] {
+    let mut len = name.len().min(NAME_LEN);
+    while !name.is_char_boundary(len) {
+        len -= 1;
+    }
+    let mut bytes = [0; NAME_LEN];
+    bytes[..len].copy_from_slice(&name.as_bytes()[..len]);
+    bytes
+}
+
 fn unflag(flag: &bool) -> u8 {
     u8::from(*flag)
 }
@@ -359,14 +372,16 @@ pub struct Config {
     #[br(parse_with = until_eof)]
     pub extra: Vec<u8>,
 }
-#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
-#[br(repr = u8)]
+#[binrw]
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[brw(repr = u8)]
 pub enum DstMode {
     Disabled = 0x00,
     European = 0x01,
 }
-#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
-#[br(repr = u8)]
+#[binrw]
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[brw(repr = u8)]
 pub enum FobAction {
     NoAction = 0x00,
     Unlock = 0x01,
@@ -374,8 +389,9 @@ pub enum FobAction {
     LockNGo = 0x03,
     Intelligent = 0x04,
 }
-#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
-#[br(repr = u8)]
+#[binrw]
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[brw(repr = u8)]
 pub enum AdvertisingMode {
     Automatic = 0x00,
     Normal = 0x01,
@@ -392,6 +408,73 @@ pub enum HomeKitStatus {
 }
 impl Message for Config {
     const CMD: CommandId = CommandId::Config;
+}
+impl Config {
+    /// The part of the configuration that can be changed.
+    pub fn settings(&self) -> ConfigSettings {
+        ConfigSettings {
+            name: self.name.clone(),
+            latitude: self.latitude,
+            longitude: self.longitude,
+            auto_unlatch: self.auto_unlatch,
+            pairing_enabled: self.pairing_enabled,
+            button_enabled: self.button_enabled,
+            led_enabled: self.led_enabled,
+            led_brightness: self.led_brightness,
+            timezone_offset: self.timezone_offset,
+            dst_mode: self.dst_mode,
+            fob_action_1: self.fob_action_1,
+            fob_action_2: self.fob_action_2,
+            fob_action_3: self.fob_action_3,
+            single_lock: self.single_lock,
+            advertising_mode: self.advertising_mode,
+            timezone_id: self.timezone_id,
+        }
+    }
+}
+
+/// The part of the configuration that can be changed. The lock only takes
+/// all of it at once, so start from [`Config::settings`].
+#[derive(BinWrite, PartialEq, Clone, Debug)]
+#[bw(little)]
+pub struct ConfigSettings {
+    /// At most 32 bytes; a longer name is cut.
+    #[bw(map = unname)]
+    pub name: String,
+    pub latitude: f32,
+    pub longitude: f32,
+    #[bw(map = unflag)]
+    pub auto_unlatch: bool,
+    #[bw(map = unflag)]
+    pub pairing_enabled: bool,
+    #[bw(map = unflag)]
+    pub button_enabled: bool,
+    #[bw(map = unflag)]
+    pub led_enabled: bool,
+    /// From 0 (off) to 5.
+    pub led_brightness: u8,
+    /// In minutes from UTC.
+    pub timezone_offset: i16,
+    pub dst_mode: DstMode,
+    pub fob_action_1: FobAction,
+    pub fob_action_2: FobAction,
+    pub fob_action_3: FobAction,
+    #[bw(map = unflag)]
+    pub single_lock: bool,
+    pub advertising_mode: AdvertisingMode,
+    /// See the specification's list of timezone ids; `0xffff` if unsupported.
+    pub timezone_id: u16,
+}
+
+#[derive(BinWrite, PartialEq, Clone, Debug)]
+#[bw(little)]
+pub struct SetConfig {
+    pub settings: ConfigSettings,
+    pub nonce: [u8; 32],
+    pub security_pin: u16,
+}
+impl Message for SetConfig {
+    const CMD: CommandId = CommandId::SetConfig;
 }
 
 #[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
