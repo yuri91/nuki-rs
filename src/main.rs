@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand};
-use nuki_smart_lock::message::LockActionKind;
+use nuki_smart_lock::message::{AdvancedSettings, BatteryType, ButtonAction, LockActionKind};
 use nuki_smart_lock::{AuthState, Nuki};
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +106,93 @@ enum LockCommand {
 enum AdminCommand {
     /// Restart the lock
     Reboot,
+    /// Change the advanced configuration of a lock, and print the result
+    ///
+    /// Settings that are not given keep their value.
+    SetAdvancedConfig(AdvancedArgs),
+}
+
+/// The advanced settings that can be changed, named like the fields they set.
+#[derive(clap::Args, Default, PartialEq)]
+struct AdvancedArgs {
+    /// How long lock 'n' go leaves the door unlocked, in seconds
+    #[arg(long, value_name = "SECONDS")]
+    lock_n_go_timeout: Option<u8>,
+    /// What one press of the button does
+    #[arg(long, value_name = "ACTION", value_parser = parse_button_action)]
+    single_button_press_action: Option<ButtonAction>,
+    /// What two presses of the button do
+    #[arg(long, value_name = "ACTION", value_parser = parse_button_action)]
+    double_button_press_action: Option<ButtonAction>,
+    /// Whether the cylinder can be turned from outside without the lock noticing
+    #[arg(long, value_name = "BOOL")]
+    detached_cylinder: Option<bool>,
+    /// The kind of batteries in the lock: alkali, accumulators or lithium
+    #[arg(long, value_name = "TYPE", value_parser = parse_battery_type)]
+    battery_type: Option<BatteryType>,
+    /// Whether the lock guesses the battery type by itself
+    #[arg(long, value_name = "BOOL")]
+    automatic_battery_type_detection: Option<bool>,
+    /// How long the latch is held when unlatching, in seconds
+    #[arg(long, value_name = "SECONDS")]
+    unlatch_duration: Option<u8>,
+    /// Whether the lock locks itself some time after being unlocked
+    #[arg(long, value_name = "BOOL")]
+    auto_lock_enabled: Option<bool>,
+    /// How long after being unlocked the lock locks itself, in seconds
+    #[arg(long, value_name = "SECONDS")]
+    auto_lock_timeout: Option<u16>,
+    /// Whether auto unlock is turned off
+    #[arg(long, value_name = "BOOL")]
+    auto_unlock_disabled: Option<bool>,
+    /// Whether night mode is on
+    #[arg(long, value_name = "BOOL")]
+    nightmode_enabled: Option<bool>,
+    /// When night mode starts
+    #[arg(long, value_name = "HH:MM", value_parser = parse_time)]
+    nightmode_start_time: Option<[u8; 2]>,
+    /// When night mode ends
+    #[arg(long, value_name = "HH:MM", value_parser = parse_time)]
+    nightmode_end_time: Option<[u8; 2]>,
+    /// Whether auto lock is on during night mode
+    #[arg(long, value_name = "BOOL")]
+    nightmode_auto_lock_enabled: Option<bool>,
+    /// Whether auto unlock is off during night mode
+    #[arg(long, value_name = "BOOL")]
+    nightmode_auto_unlock_disabled: Option<bool>,
+    /// Whether the door is locked when night mode starts
+    #[arg(long, value_name = "BOOL")]
+    nightmode_immediate_lock_on_start: Option<bool>,
+}
+
+impl AdvancedArgs {
+    fn apply(self, settings: &mut AdvancedSettings) {
+        macro_rules! apply {
+            ($($field:ident),* $(,)?) => {
+                $(if let Some(value) = self.$field {
+                    settings.$field = value;
+                })*
+            };
+        }
+        apply!(
+            lock_n_go_timeout,
+            single_button_press_action,
+            double_button_press_action,
+            detached_cylinder,
+            battery_type,
+            automatic_battery_type_detection,
+            unlatch_duration,
+            auto_lock_enabled,
+            auto_lock_timeout,
+            auto_unlock_disabled,
+            nightmode_enabled,
+            nightmode_start_time,
+            nightmode_end_time,
+            nightmode_auto_lock_enabled,
+            nightmode_auto_unlock_disabled,
+            nightmode_immediate_lock_on_start,
+        );
+    }
 }
 
 /// What is saved about a paired lock.
@@ -132,6 +219,42 @@ fn parse_lock_id(id: &str) -> Result<String, String> {
         return Err("expected 8 hexadecimal digits, like 2E5F0EFC".into());
     }
     Ok(id.to_ascii_uppercase())
+}
+
+fn parse_battery_type(s: &str) -> Result<BatteryType, String> {
+    match s {
+        "alkali" => Ok(BatteryType::Alkali),
+        "accumulators" => Ok(BatteryType::Accumulators),
+        "lithium" => Ok(BatteryType::Lithium),
+        _ => Err("expected alkali, accumulators or lithium".into()),
+    }
+}
+
+fn parse_button_action(s: &str) -> Result<ButtonAction, String> {
+    match s {
+        "no-action" => Ok(ButtonAction::NoAction),
+        "intelligent" => Ok(ButtonAction::Intelligent),
+        "unlock" => Ok(ButtonAction::Unlock),
+        "lock" => Ok(ButtonAction::Lock),
+        "unlatch" => Ok(ButtonAction::Unlatch),
+        "lock-n-go" => Ok(ButtonAction::LockNGo),
+        "show-status" => Ok(ButtonAction::ShowStatus),
+        _ => Err(
+            "expected no-action, intelligent, unlock, lock, unlatch, lock-n-go or show-status"
+                .into(),
+        ),
+    }
+}
+
+/// A time of the day as the lock wants it: hour and minute.
+fn parse_time(s: &str) -> Result<[u8; 2], String> {
+    let parse = |part: &str, max: u8| {
+        let digits = part.len() == 2 && part.chars().all(|c| c.is_ascii_digit());
+        part.parse().ok().filter(|&n| digits && n <= max)
+    };
+    s.split_once(':')
+        .and_then(|(hour, minute)| Some([parse(hour, 23)?, parse(minute, 59)?]))
+        .ok_or_else(|| "expected a time like 22:30".into())
 }
 
 fn parse_pin(pin: &str) -> Result<u16, String> {
@@ -278,6 +401,12 @@ async fn run(nuki: &mut Nuki, command: LockCommand) -> Result<()> {
 async fn run_admin(nuki: &mut Nuki, pin: u16, command: AdminCommand) -> Result<()> {
     match command {
         AdminCommand::Reboot => nuki.reboot(pin).await?,
+        AdminCommand::SetAdvancedConfig(args) => {
+            let mut settings = nuki.read_advanced_config().await?.settings;
+            args.apply(&mut settings);
+            nuki.set_advanced_config(pin, settings).await?;
+            println!("{:#?}", nuki.read_advanced_config().await?);
+        }
     }
     Ok(())
 }
@@ -353,6 +482,16 @@ async fn main() -> Result<()> {
                 }
                 Command::Lock(command) => {
                     with_lock(&profile, async |nuki| run(nuki, command).await).await
+                }
+                Command::Admin(AdminCommand::SetAdvancedConfig(args))
+                    if args == AdvancedArgs::default() =>
+                {
+                    Cli::command()
+                        .error(
+                            ErrorKind::MissingRequiredArgument,
+                            "give at least one setting to change, see --help",
+                        )
+                        .exit()
                 }
                 Command::Admin(command) => {
                     let Some(pin) = cli.pin.or(profile.pin) else {
@@ -434,5 +573,43 @@ mod tests {
             serde_json::from_str::<Profile>(&json).unwrap().pin,
             Some(42)
         );
+    }
+
+    #[test]
+    fn times() {
+        assert_eq!(parse_time("22:30").unwrap(), [22, 30]);
+        assert_eq!(parse_time("00:00").unwrap(), [0, 0]);
+        for bad in [
+            "", "22", "24:00", "22:60", "2:30", "22:3", "+2:30", "22:30:00",
+        ] {
+            assert!(parse_time(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn advanced_args() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from([&["nuki-smart-lock", "set-advanced-config"], args].concat())
+        };
+        let Ok(Command::Admin(AdminCommand::SetAdvancedConfig(args))) =
+            parse(&[]).map(|c| c.command)
+        else {
+            panic!("did not parse");
+        };
+        assert!(args == AdvancedArgs::default(), "nothing to change");
+        assert!(parse(&["--battery-type", "nimh"]).is_err());
+        let cli = parse(&[
+            "--battery-type",
+            "accumulators",
+            "--nightmode-enabled",
+            "false",
+        ]);
+        let Ok(Command::Admin(AdminCommand::SetAdvancedConfig(args))) = cli.map(|c| c.command)
+        else {
+            panic!("did not parse");
+        };
+        assert_eq!(args.battery_type, Some(BatteryType::Accumulators));
+        assert_eq!(args.nightmode_enabled, Some(false));
+        assert_eq!(args.auto_lock_timeout, None);
     }
 }

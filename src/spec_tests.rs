@@ -470,14 +470,17 @@ fn config_decoding() {
     assert_eq!(msg.extra, [0xAA]);
 }
 
+/// An `AdvancedConfig` as the first generations would send it.
+const ADVANCED_CONFIG: &str = concat!(
+    "3700", "6801", "0A00", "F6FF", "0000", "0000", "14", "01", "05", "00", "02", "01", "03",
+    "2C01", "00", "01", "1600", "071E", "01", "00", "00", "01",
+);
+
 #[test]
 fn advanced_config_decoding() {
-    let base = concat!(
-        "3700", "6801", "0A00", "F6FF", "0000", "0000", "14", "01", "05", "00", "02", "01", "03",
-        "2C01", "00", "01", "1600", "071E", "01", "00", "00", "01",
-    );
-    let msg: message::AdvancedConfig = message::decode(&with_crc(base)).unwrap();
+    let msg: message::AdvancedConfig = message::decode(&with_crc(ADVANCED_CONFIG)).unwrap();
     assert_eq!(msg.total_degrees, 360);
+    let msg = msg.settings;
     assert_eq!(msg.locked_position_offset_degrees, -10);
     assert_eq!(msg.lock_n_go_timeout, 20);
     assert_eq!(
@@ -491,10 +494,49 @@ fn advanced_config_decoding() {
     assert!(msg.auto_lock_enabled);
     assert_eq!(msg.immediate_auto_lock_enabled, None);
 
-    let msg: message::AdvancedConfig = message::decode(&with_crc(&format!("{base}FF01"))).unwrap();
+    let msg: message::AdvancedConfig =
+        message::decode(&with_crc(&format!("{ADVANCED_CONFIG}FF01"))).unwrap();
+    let msg = msg.settings;
     assert_eq!(msg.immediate_auto_lock_enabled, Some(0xff));
     assert_eq!(msg.auto_update_enabled, Some(1));
     assert_eq!(msg.motor_speed, None);
+}
+
+/// Unchanged settings go back to the lock byte for byte, whatever fields its
+/// generation has, including ones this library does not know.
+#[test]
+fn set_advanced_config_round_trip() {
+    for tail in ["", "FF", "FF01", "FF010001", "FF010001AABB"] {
+        let received = format!("{ADVANCED_CONFIG}{tail}");
+        let config: message::AdvancedConfig = message::decode(&with_crc(&received)).unwrap();
+        let nonce = hex::<32>(NONCE_A);
+        let sent = message::encode(&message::SetAdvancedConfig {
+            settings: config.settings,
+            nonce,
+            security_pin: 1234,
+        });
+        // The same without the command identifier and the total degrees.
+        let settings = hex_vec(&received[8..]);
+        let expected = with_crc(&format!("3500{}{NONCE_A}D204", &received[8..]));
+        assert_eq!(sent.len(), 2 + settings.len() + 32 + 2 + 2);
+        assert_eq!(sent, expected, "{tail}");
+    }
+}
+
+#[test]
+fn set_advanced_config_changes() {
+    let config: message::AdvancedConfig = message::decode(&with_crc(ADVANCED_CONFIG)).unwrap();
+    let mut settings = config.settings;
+    settings.battery_type = message::BatteryType::Accumulators;
+    settings.nightmode_enabled = false;
+    let sent = message::encode(&message::SetAdvancedConfig {
+        settings,
+        nonce: [0; 32],
+        security_pin: 0,
+    });
+    // Command identifier, four offsets and three bytes come before.
+    assert_eq!(sent[2 + 8 + 3..][..2], [0x00, 0x01]);
+    assert_eq!(sent[2 + 8 + 9], 0x00);
 }
 
 #[test]

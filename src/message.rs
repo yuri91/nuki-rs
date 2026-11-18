@@ -17,7 +17,7 @@
 
 use binrw::helpers::until_eof;
 use binrw::io::{Cursor, NoSeek};
-use binrw::{BinRead, BinResult, BinWrite, binread};
+use binrw::{BinRead, BinResult, BinWrite, binread, binrw};
 use dryoc::constants::CRYPTO_SECRETBOX_MACBYTES;
 
 use crate::command::{self, CommandId};
@@ -72,6 +72,10 @@ impl std::fmt::Debug for Timestamp {
 /// A flag the lock sends as a byte.
 fn flag(byte: u8) -> bool {
     byte != 0
+}
+
+fn unflag(flag: &bool) -> u8 {
+    u8::from(*flag)
 }
 
 /// A name the lock sends as a fixed size, zero padded field.
@@ -402,7 +406,17 @@ impl Message for RequestAdvancedConfig {
 #[derive(BinRead, PartialEq, Eq, Clone, Debug)]
 #[br(little)]
 pub struct AdvancedConfig {
+    /// The total rotation reached during calibration.
     pub total_degrees: u16,
+    pub settings: AdvancedSettings,
+}
+
+/// The part of the advanced configuration that can be changed. The lock only
+/// takes all of it at once, so start from the [`AdvancedConfig`] it reports.
+#[binrw]
+#[derive(PartialEq, Eq, Clone, Debug)]
+#[brw(little)]
+pub struct AdvancedSettings {
     pub unlocked_position_offset_degrees: i16,
     pub locked_position_offset_degrees: i16,
     pub single_locked_position_offset_degrees: i16,
@@ -412,32 +426,41 @@ pub struct AdvancedConfig {
     pub single_button_press_action: ButtonAction,
     pub double_button_press_action: ButtonAction,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub detached_cylinder: bool,
     pub battery_type: BatteryType,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub automatic_battery_type_detection: bool,
     /// In seconds.
     pub unlatch_duration: u8,
     /// In seconds.
     pub auto_lock_timeout: u16,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub auto_unlock_disabled: bool,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub nightmode_enabled: bool,
     /// Hour and minute.
     pub nightmode_start_time: [u8; 2],
     /// Hour and minute.
     pub nightmode_end_time: [u8; 2],
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub nightmode_auto_lock_enabled: bool,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub nightmode_auto_unlock_disabled: bool,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub nightmode_immediate_lock_on_start: bool,
     #[br(map = flag)]
+    #[bw(map = unflag)]
     pub auto_lock_enabled: bool,
 
-    // The remaining fields were added with later generations.
+    // The remaining fields were added with later generations. They are sent
+    // back as received, so that the lock gets the layout it uses itself.
     /// 0: disabled, 1: enabled, `0xff`: not supported.
     #[br(try)]
     pub immediate_auto_lock_enabled: Option<u8>,
@@ -453,8 +476,9 @@ pub struct AdvancedConfig {
     #[br(parse_with = until_eof)]
     pub extra: Vec<u8>,
 }
-#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
-#[br(repr = u8)]
+#[binrw]
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[brw(repr = u8)]
 pub enum ButtonAction {
     NoAction = 0x00,
     Intelligent = 0x01,
@@ -464,8 +488,9 @@ pub enum ButtonAction {
     LockNGo = 0x05,
     ShowStatus = 0x06,
 }
-#[derive(BinRead, PartialEq, Eq, Clone, Copy, Debug)]
-#[br(repr = u8)]
+#[binrw]
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[brw(repr = u8)]
 pub enum BatteryType {
     Alkali = 0x00,
     Accumulators = 0x01,
@@ -512,6 +537,17 @@ pub struct BatteryReport {
 }
 impl Message for BatteryReport {
     const CMD: CommandId = CommandId::BatteryReport;
+}
+
+#[derive(BinWrite, PartialEq, Eq, Clone, Debug)]
+#[bw(little)]
+pub struct SetAdvancedConfig {
+    pub settings: AdvancedSettings,
+    pub nonce: [u8; 32],
+    pub security_pin: u16,
+}
+impl Message for SetAdvancedConfig {
+    const CMD: CommandId = CommandId::SetAdvancedConfig;
 }
 
 /// Checks the security PIN, without doing anything else.

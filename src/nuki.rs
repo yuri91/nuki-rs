@@ -337,11 +337,35 @@ impl Nuki {
     }
     /// Sends a command that the lock only acknowledges.
     async fn send_acknowledged<REQ: message::Encode>(&mut self, req: &REQ) -> Result<()> {
-        let resp: message::Status = self.send(req).await?;
-        match resp.status {
-            message::StatusKind::Complete => Ok(()),
-            status => Err(Error::UnexpectedStatus(status)),
+        // The lock may report its state first, if the command changed it.
+        let mut update = self.send(req).await?;
+        loop {
+            match update {
+                message::LockActionUpdate::States(_) => update = self.receive().await?,
+                message::LockActionUpdate::Status(message::Status {
+                    status: message::StatusKind::Complete,
+                }) => return Ok(()),
+                message::LockActionUpdate::Status(status) => {
+                    return Err(Error::UnexpectedStatus(status.status));
+                }
+            }
         }
+    }
+    /// Replaces the changeable part of the advanced configuration. Start from
+    /// the settings in [`Nuki::read_advanced_config`], as nothing can be left out.
+    pub async fn set_advanced_config(
+        &mut self,
+        security_pin: u16,
+        settings: message::AdvancedSettings,
+    ) -> Result<()> {
+        log::info!("Changing the advanced configuration");
+        let nonce = self.challenge().await?;
+        let req = message::SetAdvancedConfig {
+            settings,
+            nonce,
+            security_pin,
+        };
+        self.send_acknowledged(&req).await
     }
     /// Checks the security PIN, which the administrative commands need. A
     /// wrong one is reported as [`Error::Rejected`].
