@@ -738,3 +738,91 @@ fn remove_authorization_entry_encoding() {
     });
     assert_eq!(sent, with_crc(&format!("08006C5D3400{NONCE_A}D204")));
 }
+
+/// A `LogEntry` for user "Jane", up to the kind of entry.
+const LOG_ENTRY: &str = concat!(
+    "3200",
+    "2A000000",
+    "E80705110C0000",
+    "6C5D3400",
+    "4A616E6500000000000000000000000000000000000000000000000000000000",
+);
+
+#[test]
+fn log_entry_decoding() {
+    let decode = |tail: &str| {
+        message::decode::<message::LogEntry>(&with_crc(&format!("{LOG_ENTRY}{tail}"))).unwrap()
+    };
+    let msg = decode("0201000000");
+    assert_eq!(msg.index, 42);
+    assert_eq!(msg.timestamp.to_string(), "2024-05-17 12:00:00");
+    assert_eq!(msg.auth_id, 3431788);
+    assert_eq!(msg.name, "Jane");
+    assert_eq!((msg.kind, msg.data.as_slice()), (2, &[1, 0, 0, 0][..]));
+    assert_eq!(msg.description(), "unlock (system): success");
+
+    assert_eq!(
+        decode("0202020001").description(),
+        "lock (button): motor blocked"
+    );
+    assert_eq!(
+        decode("0303010000").description(),
+        "calibration, unlatch (manual): success"
+    );
+    // As a Smart Lock 3.0 sends it, with a fifth byte.
+    assert_eq!(
+        decode("020301000000").description(),
+        "unlatch (manual): success"
+    );
+    assert_eq!(decode("0101").description(), "logging enabled");
+    assert_eq!(decode("0600").description(), "door opened");
+    assert_eq!(
+        decode("050100E00700").description(),
+        "keypad unlock (source 0, code 7): invalid code"
+    );
+    // What is not known is shown as it is.
+    assert_eq!(
+        decode("029001FF42").description(),
+        "action 0x90 (manual): status 0x42"
+    );
+    assert_eq!(decode("630102").description(), "kind 0x63, data [01, 02]");
+    assert_eq!(decode("0201").description(), "kind 0x02, data [01]");
+}
+
+#[test]
+fn log_updates() {
+    use message::LogUpdate as Update;
+    let entry = with_crc(&format!("{LOG_ENTRY}0201000000"));
+    assert!(matches!(message::decode(&entry), Ok(Update::Entry(e)) if e.index == 42));
+    let Ok(Update::Count(count)) = message::decode(&with_crc("330001E8030000")) else {
+        panic!("not a count");
+    };
+    assert!(count.logging_enabled);
+    assert_eq!(count.count, 1000);
+    assert_eq!(count.door_sensor_logging_enabled, Some(0));
+    // Older locks stop at the count.
+    assert!(matches!(
+        message::decode(&with_crc("330001E803")),
+        Ok(Update::Count(_))
+    ));
+    assert!(matches!(
+        message::decode(&with_crc("0E0000")),
+        Ok(Update::Status(_))
+    ));
+}
+
+#[test]
+fn request_log_entries_encoding() {
+    let sent = message::encode(&message::RequestLogEntries {
+        start_index: 0,
+        count: 20,
+        sort_order: message::SortOrder::Descending,
+        total_count: false,
+        nonce: hex::<32>(NONCE_A),
+        security_pin: message::SecurityPin(1234),
+    });
+    assert_eq!(
+        sent,
+        with_crc(&format!("31000000000014000100{NONCE_A}D204"))
+    );
+}

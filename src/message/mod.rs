@@ -24,12 +24,14 @@ use crate::crc;
 use crate::crypto;
 use crate::error::{Error, ErrorCode, Result};
 
+mod activity;
 mod config;
 mod maintenance;
 mod pairing;
 mod state;
 mod users;
 
+pub use activity::*;
 pub use config::*;
 pub use maintenance::*;
 pub use pairing::*;

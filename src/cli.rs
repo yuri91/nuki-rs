@@ -142,6 +142,18 @@ pub enum AdminCommand {
         #[arg(long)]
         myself: bool,
     },
+    /// Print the activity log of a lock: what it did and who asked
+    Log {
+        /// How many entries to print, the most recent ones
+        #[arg(long, value_name = "N", default_value = "20")]
+        count: u16,
+    },
+    /// Turn the activity log of a lock on or off
+    Logging {
+        /// Whether the lock keeps a log
+        #[arg(value_name = "BOOL", action = clap::ArgAction::Set)]
+        enabled: bool,
+    },
     /// Change the configuration of a lock, and print the result
     ///
     /// Settings that are not given keep their value.

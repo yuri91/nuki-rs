@@ -408,6 +408,52 @@ impl Nuki {
             update = self.receive().await?;
         }
     }
+    /// Reads the `count` most recent entries of the activity log, newest
+    /// first, and what the lock says about the log as a whole.
+    pub async fn read_log(
+        &mut self,
+        security_pin: u16,
+        count: u16,
+    ) -> Result<(Option<message::LogEntryCount>, Vec<message::LogEntry>)> {
+        let nonce = self.challenge().await?;
+        let req = message::RequestLogEntries {
+            start_index: 0,
+            count,
+            sort_order: message::SortOrder::Descending,
+            total_count: true,
+            nonce,
+            security_pin: message::SecurityPin(security_pin),
+        };
+        // The lock sends the count, the entries one by one, then signals
+        // completion.
+        let mut summary = None;
+        let mut entries = Vec::new();
+        let mut update = self.send(&req).await?;
+        loop {
+            match update {
+                message::LogUpdate::Entry(entry) => entries.push(entry),
+                message::LogUpdate::Count(count) => summary = Some(count),
+                message::LogUpdate::Status(message::Status {
+                    status: message::StatusKind::Complete,
+                }) => return Ok((summary, entries)),
+                message::LogUpdate::Status(status) => {
+                    return Err(Error::UnexpectedStatus(status.status));
+                }
+            }
+            update = self.receive().await?;
+        }
+    }
+    /// Turns the activity log on or off.
+    pub async fn enable_logging(&mut self, security_pin: u16, enabled: bool) -> Result<()> {
+        log::info!("Turning logging {}", if enabled { "on" } else { "off" });
+        let nonce = self.challenge().await?;
+        let req = message::EnableLogging {
+            enabled,
+            nonce,
+            security_pin: message::SecurityPin(security_pin),
+        };
+        self.send_acknowledged(&req).await
+    }
     /// Replaces the changeable part of an authorization. Start from the
     /// [`settings`](message::AuthorizationEntry::settings) of an entry from
     /// [`Nuki::read_authorizations`], as nothing can be left out.

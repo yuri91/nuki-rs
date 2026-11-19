@@ -24,7 +24,7 @@ use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use nuki_smart_lock::Nuki;
-use nuki_smart_lock::message::{AuthorizationEntry, LockActionKind};
+use nuki_smart_lock::message::{AuthorizationEntry, LockActionKind, LogEntry, LogEntryCount};
 
 use crate::cli::{AdminCommand, AdvancedArgs, Cli, Command, ConfigArgs, LockCommand, UserArgs};
 use crate::profile::{
@@ -110,10 +110,15 @@ fn format_users(users: &[AuthorizationEntry]) -> String {
             limit,
         ]);
     }
+    format_table(&rows)
+}
+
+/// Lays out rows of cells in columns as wide as their widest cell.
+fn format_table<const N: usize>(rows: &[[String; N]]) -> String {
     let width = |col: usize| rows.iter().map(|row| row[col].chars().count()).max();
-    let widths: Vec<usize> = (0..rows[0].len()).filter_map(width).collect();
+    let widths: Vec<usize> = (0..N).filter_map(width).collect();
     let mut out = String::new();
-    for row in &rows {
+    for row in rows {
         let line: Vec<String> = row
             .iter()
             .zip(&widths)
@@ -123,6 +128,40 @@ fn format_users(users: &[AuthorizationEntry]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// One line per log entry, in columns.
+fn format_log(entries: &[LogEntry]) -> String {
+    let mut rows = vec![["INDEX", "TIME", "USER", "EVENT"].map(String::from)];
+    for entry in entries {
+        rows.push([
+            entry.index.to_string(),
+            entry.timestamp.to_string(),
+            entry.name.clone(),
+            entry.description(),
+        ]);
+    }
+    format_table(&rows)
+}
+
+/// What the lock logs and how much of it there is, on one line.
+fn format_log_summary(summary: &LogEntryCount) -> String {
+    let on_off = |flag: bool| if flag { "on" } else { "off" };
+    let mut line = format!(
+        "logging {}, {} entries",
+        on_off(summary.logging_enabled),
+        summary.count
+    );
+    if let Some(enabled) = summary.door_sensor_enabled {
+        line += &format!(", door sensor {}", on_off(enabled != 0));
+    }
+    if let Some(enabled) = summary.door_sensor_logging_enabled {
+        line += &format!(", door sensor logging {}", on_off(enabled != 0));
+    }
+    if !summary.extra.is_empty() {
+        line += &format!(", extra {:02x?}", summary.extra);
+    }
+    line
 }
 
 fn print_users(users: &[AuthorizationEntry]) {
@@ -152,6 +191,15 @@ async fn run_admin(nuki: &mut Nuki, pin: u16, command: AdminCommand) -> Result<(
             find_user(&users, id)?;
             nuki.remove_authorization(pin, id).await?;
         }
+        AdminCommand::Log { count } => {
+            let (summary, mut entries) = nuki.read_log(pin, count).await?;
+            entries.reverse();
+            if let Some(summary) = summary {
+                println!("{}", format_log_summary(&summary));
+            }
+            print!("{}", format_log(&entries));
+        }
+        AdminCommand::Logging { enabled } => nuki.enable_logging(pin, enabled).await?,
         AdminCommand::SetConfig(args) => {
             let mut settings = nuki.read_config().await?.settings();
             args.apply(&mut settings);
