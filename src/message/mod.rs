@@ -101,7 +101,9 @@ fn flag(byte: u8) -> bool {
 /// The longest name the lock can hold, in bytes.
 pub const NAME_LEN: usize = 32;
 
-fn unname(name: &String) -> [u8; NAME_LEN] {
+/// A name as the lock takes it: a fixed size, zero padded field. What does
+/// not fit is cut off.
+pub fn name_bytes(name: &str) -> [u8; NAME_LEN] {
     let mut len = name.len().min(NAME_LEN);
     while !name.is_char_boundary(len) {
         len -= 1;

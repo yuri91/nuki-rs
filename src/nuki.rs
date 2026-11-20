@@ -163,8 +163,12 @@ impl NukiUnpaired {
         Ok(NukiUnpaired { inner })
     }
 
-    async fn pair(&mut self) -> Result<(AuthState, crypto::Key)> {
-        log::info!("Pairing");
+    async fn pair(
+        &mut self,
+        name: &str,
+        id_type: message::IdType,
+    ) -> Result<(AuthState, crypto::Key)> {
+        log::info!("Pairing as '{name}' ({id_type:?})");
         let (pubkey, privkey) = crypto::gen_keypair();
 
         let req = message::RequestData {
@@ -187,12 +191,10 @@ impl NukiUnpaired {
         let req = message::AuthorizationAuthenticator { authenticator };
         let resp: message::Challenge = self.send(&req).await?;
 
-        let id_type = 0u8;
+        let id_type = id_type as u8;
         let app_id = APP_ID;
         let app_id_bytes = app_id.to_le_bytes();
-        let name = b"rustynuke";
-        let mut name_bytes = [0u8; 32];
-        name_bytes[0..name.len()].copy_from_slice(name);
+        let name_bytes = message::name_bytes(name);
         let nonce = crypto::gen_key();
         let nonce_nuki2 = resp.nonce;
         let authenticator = crypto::h1(
@@ -254,10 +256,18 @@ impl NukiUnpaired {
 impl Nuki {
     /// Pairs with the Smart Lock with the given Nuki ID (the 8 hexadecimal
     /// digits it advertises after `Nuki_`), which must be in pairing mode.
-    /// Finding it and connecting to it must take no longer than `timeout`.
-    pub async fn pair(lock_id: &str, timeout: Duration) -> Result<Nuki> {
+    /// The lock lists the new authorization under `name`, of which it keeps
+    /// 32 bytes, as a client of the kind `id_type`: an app, unless it is to
+    /// stand in for a bridge. Finding the lock and connecting to it must take
+    /// no longer than `timeout`.
+    pub async fn pair(
+        lock_id: &str,
+        name: &str,
+        id_type: message::IdType,
+        timeout: Duration,
+    ) -> Result<Nuki> {
         let mut unpaired = NukiUnpaired::new(lock_id, timeout).await?;
-        match unpaired.pair().await {
+        match unpaired.pair(name, id_type).await {
             Ok((auth, shared_key)) => Ok(Nuki {
                 auth,
                 shared_key,

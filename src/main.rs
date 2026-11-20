@@ -24,7 +24,9 @@ use anyhow::{Context, Result, bail};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use nuki_smart_lock::Nuki;
-use nuki_smart_lock::message::{AuthorizationEntry, LockActionKind, LogEntry, LogEntryCount};
+use nuki_smart_lock::message::{
+    AuthorizationEntry, IdType, LockActionKind, LogEntry, LogEntryCount,
+};
 
 use crate::cli::{AdminCommand, AdvancedArgs, Cli, Command, ConfigArgs, LockCommand, UserArgs};
 use crate::profile::{
@@ -36,6 +38,16 @@ async fn disconnect(nuki: Nuki) {
     if let Err(err) = nuki.disconnect().await {
         log::warn!("Failed to disconnect: {err}");
     }
+}
+
+/// The name of this host, by which to tell apart the machines paired with a
+/// lock, or a fixed name where there is no telling.
+fn host_name() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "rustynuke".to_owned())
 }
 
 /// Carries out a command on a connected lock.
@@ -236,7 +248,11 @@ async fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     match cli.command {
-        Command::Pair { lock_id } => {
+        Command::Pair {
+            lock_id,
+            app_name,
+            bridge,
+        } => {
             let Some(name) = cli.name else {
                 Cli::command()
                     .error(
@@ -249,7 +265,9 @@ async fn main() -> Result<()> {
             if path.exists() {
                 bail!("a lock named '{name}' already exists ({})", path.display());
             }
-            let nuki = Nuki::pair(&lock_id, cli.timeout).await?;
+            let app_name = app_name.unwrap_or_else(host_name);
+            let id_type = if bridge { IdType::Bridge } else { IdType::App };
+            let nuki = Nuki::pair(&lock_id, &app_name, id_type, cli.timeout).await?;
             // So that the system remembers the lock and later connections
             // need no scan. Pairing is what matters, so failing is no error.
             if let Err(err) = nuki.trust().await {
@@ -259,6 +277,7 @@ async fn main() -> Result<()> {
                 lock_id,
                 address: nuki.address(),
                 auth: nuki.get_auth(),
+                bridge,
                 pin: None,
             };
             disconnect(nuki).await;

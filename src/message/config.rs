@@ -18,7 +18,7 @@
 use binrw::helpers::until_eof;
 use binrw::{BinRead, BinWrite, binrw};
 
-use super::{Message, SecurityPin, Timestamp, flag, name, unflag, unname};
+use super::{Message, SecurityPin, Timestamp, flag, name, name_bytes, unflag};
 use crate::command::CommandId;
 
 /// Requests a message that takes no parameters besides the nonce of a
@@ -152,7 +152,7 @@ impl Config {
 #[bw(little)]
 pub struct ConfigSettings {
     /// At most 32 bytes; a longer name is cut.
-    #[bw(map = unname)]
+    #[bw(map = |name: &String| name_bytes(name))]
     pub name: String,
     pub latitude: f32,
     pub longitude: f32,

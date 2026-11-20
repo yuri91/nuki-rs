@@ -18,7 +18,7 @@
 use binrw::io::Cursor;
 use binrw::{BinRead, BinResult, BinWrite, binread, binrw};
 
-use super::{Decode, Message, SecurityPin, Status, Timestamp, flag, name, unflag, unname};
+use super::{Decode, Message, SecurityPin, Status, Timestamp, flag, name, name_bytes, unflag};
 use crate::command::CommandId;
 
 /// Asks for the authorizations, which the lock sends one message each.
@@ -117,7 +117,7 @@ impl Message for AuthorizationEntryCount {
 pub struct AuthorizationSettings {
     pub auth_id: u32,
     /// At most 32 bytes; a longer name is cut.
-    #[bw(map = unname)]
+    #[bw(map = |name: &String| name_bytes(name))]
     pub name: String,
     #[bw(map = unflag)]
     pub enabled: bool,

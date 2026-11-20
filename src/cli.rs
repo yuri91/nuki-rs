@@ -54,6 +54,13 @@ pub enum Command {
         /// The Nuki ID of the lock: the 8 hexadecimal digits it advertises after "Nuki_"
         #[arg(value_parser = parse_lock_id)]
         lock_id: String,
+        /// The name under which the lock lists this program among its users
+        /// [default: the name of this host]
+        #[arg(long, value_name = "NAME", value_parser = parse_lock_name)]
+        app_name: Option<String>,
+        /// Pair as a bridge, not as an app
+        #[arg(long)]
+        bridge: bool,
     },
     /// List the paired locks
     List,

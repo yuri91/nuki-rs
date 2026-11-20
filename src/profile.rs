@@ -30,6 +30,9 @@ pub struct Profile {
     /// The Bluetooth address of the lock, by which it is found.
     pub address: Address,
     pub auth: AuthState,
+    /// Whether the lock was paired as a bridge, not as an app.
+    #[serde(default)]
+    pub bridge: bool,
     /// The security PIN, if the user chose to save it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<u16>,
