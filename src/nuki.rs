@@ -316,13 +316,25 @@ impl Nuki {
     }
 
     async fn receive<REP: message::Decode>(&mut self) -> Result<REP> {
-        let data = self
-            .inner
-            .receive_message(self.inner.keyturner.uuid, message::encrypted_complete)
-            .await?;
-        let reply = message::decrypt(&data, self.auth.auth_id, &self.shared_key)?;
-        log::debug!("<- {reply:?}");
-        Ok(reply)
+        loop {
+            let data = self
+                .inner
+                .receive_message(self.inner.keyturner.uuid, message::encrypted_complete)
+                .await?;
+            match message::decrypt(&data, self.auth.auth_id, &self.shared_key) {
+                // The lock reports its state whenever it changes, whether or
+                // not anyone asked: someone may turn the key while a reply to
+                // something else is due.
+                Err(Error::UnexpectedCommand(CommandId::KeyturnerStates)) => {
+                    log::debug!("<- KeyturnerStates, not asked for: ignored");
+                }
+                reply => {
+                    let reply = reply?;
+                    log::debug!("<- {reply:?}");
+                    return Ok(reply);
+                }
+            }
+        }
     }
     async fn send<REP: message::Decode, REQ: message::Encode>(&mut self, r: &REQ) -> Result<REP> {
         log::debug!("-> {r:?}");
@@ -364,18 +376,13 @@ impl Nuki {
     }
     /// Sends a command that the lock only acknowledges.
     async fn send_acknowledged<REQ: message::Encode>(&mut self, req: &REQ) -> Result<()> {
-        // The lock may report its state first, if the command changed it.
-        let mut update = self.send(req).await?;
-        loop {
-            match update {
-                message::LockActionUpdate::States(_) => update = self.receive().await?,
-                message::LockActionUpdate::Status(message::Status {
-                    status: message::StatusKind::Complete,
-                }) => return Ok(()),
-                message::LockActionUpdate::Status(status) => {
-                    return Err(Error::UnexpectedStatus(status.status));
-                }
-            }
+        // The lock may report its state first, if the command changed it:
+        // `receive` skips that.
+        match self.send(req).await? {
+            message::Status {
+                status: message::StatusKind::Complete,
+            } => Ok(()),
+            status => Err(Error::UnexpectedStatus(status.status)),
         }
     }
     /// Lists the authorizations: the apps, bridges, fobs and keypads paired
