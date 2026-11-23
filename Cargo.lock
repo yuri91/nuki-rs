@@ -810,12 +810,10 @@ dependencies = [
  "anyhow",
  "binrw",
  "btleplug",
- "clap",
  "crc",
  "dbus",
  "dirs",
  "dryoc",
- "env_logger",
  "futures-util",
  "log",
  "serde",
@@ -823,6 +821,18 @@ dependencies = [
  "thiserror",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "nukictl"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "log",
+ "nuki-smart-lock",
+ "tokio",
 ]
 
 [[package]]

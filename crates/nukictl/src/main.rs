@@ -16,7 +16,6 @@
  */
 
 mod cli;
-mod profile;
 
 use std::time::Duration;
 
@@ -29,7 +28,7 @@ use nuki_smart_lock::message::{
 };
 
 use crate::cli::{AdminCommand, AdvancedArgs, Cli, Command, ConfigArgs, LockCommand, UserArgs};
-use crate::profile::{
+use nuki_smart_lock::profile::{
     Profile, load_profile, profile_names, profile_path, resolve_name, save_profile, update_profile,
 };
 

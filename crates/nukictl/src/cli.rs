@@ -23,7 +23,7 @@ use nuki_smart_lock::message::{
     ConfigSettings, DstMode, FobAction, NAME_LEN,
 };
 
-use crate::profile::parse_name;
+use nuki_smart_lock::profile::parse_name;
 
 /// Control a Nuki Smart Lock over Bluetooth
 #[derive(Parser)]
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn advanced_args() {
         let parse = |args: &[&str]| {
-            Cli::try_parse_from([&["nuki-smart-lock", "set-advanced-config"], args].concat())
+            Cli::try_parse_from([&["nukictl", "set-advanced-config"], args].concat())
         };
         let Ok(Command::Admin(AdminCommand::SetAdvancedConfig(args))) =
             parse(&[]).map(|c| c.command)
@@ -499,7 +499,7 @@ mod tests {
     #[test]
     fn config_args() {
         let parse = |args: &[&str]| {
-            let cli = Cli::try_parse_from([&["nuki-smart-lock", "set-config"], args].concat());
+            let cli = Cli::try_parse_from([&["nukictl", "set-config"], args].concat());
             match cli.map(|c| c.command) {
                 Ok(Command::Admin(AdminCommand::SetConfig(args))) => Some(args),
                 _ => None,
@@ -535,10 +535,10 @@ mod tests {
         assert_eq!(args.latitude, None);
 
         // The name of the lock and the name of the profile are different things.
-        let cli = Cli::try_parse_from(["nuki-smart-lock", "set-config", "--lock-name", "Back"]);
+        let cli = Cli::try_parse_from(["nukictl", "set-config", "--lock-name", "Back"]);
         assert_eq!(cli.ok().unwrap().name, None);
         let cli = Cli::try_parse_from([
-            "nuki-smart-lock",
+            "nukictl",
             "set-config",
             "--lock-name",
             "Back",
@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn user_args() {
         let cli = Cli::try_parse_from([
-            "nuki-smart-lock",
+            "nukictl",
             "set-user",
             "3431788",
             "--user-name",
@@ -575,14 +575,13 @@ mod tests {
         assert_eq!(args.name.as_deref(), Some("Jane"));
         assert_eq!(args.enabled, Some(false));
         assert_eq!(args.remote_allowed, None);
-        assert!(Cli::try_parse_from(["nuki-smart-lock", "remove-user"]).is_err());
+        assert!(Cli::try_parse_from(["nukictl", "remove-user"]).is_err());
     }
 
     #[test]
     fn timeout_option() {
-        let parse = |args: &[&str]| {
-            Cli::try_parse_from([&["nuki-smart-lock"], args].concat()).map(|c| c.timeout)
-        };
+        let parse =
+            |args: &[&str]| Cli::try_parse_from([&["nukictl"], args].concat()).map(|c| c.timeout);
         assert_eq!(parse(&["status"]).ok(), Some(Duration::from_secs(60)));
         let timeout = parse(&["status", "--timeout", "5"]).ok();
         assert_eq!(timeout, Some(Duration::from_secs(5)));

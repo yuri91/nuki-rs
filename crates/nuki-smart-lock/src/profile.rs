@@ -19,8 +19,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::{Address, AuthState};
 use anyhow::{Context, Result, bail};
-use nuki_smart_lock::{Address, AuthState};
 use serde::{Deserialize, Serialize};
 
 /// What is saved about a paired lock.

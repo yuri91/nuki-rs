@@ -21,6 +21,7 @@ mod crypto;
 mod error;
 pub mod message;
 mod nuki;
+pub mod profile;
 #[cfg(test)]
 mod spec_tests;
 
