@@ -95,7 +95,9 @@ impl LogEntry {
                 u16::from_le_bytes([id_low, id_high]),
                 completion_status(completion)
             ),
-            (0x06, &[state]) => match state {
+            // The specification gives one byte; a Smart Lock 3.0 sends four
+            // more, of unknown meaning.
+            (0x06, &[state, ..]) => match state {
                 0x00 => "door opened".into(),
                 0x01 => "door closed".into(),
                 0x02 => "door sensor jammed".into(),

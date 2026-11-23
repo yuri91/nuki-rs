@@ -776,6 +776,8 @@ fn log_entry_decoding() {
     );
     assert_eq!(decode("0101").description(), "logging enabled");
     assert_eq!(decode("0600").description(), "door opened");
+    // As a Smart Lock 3.0 sends it, with four more bytes.
+    assert_eq!(decode("0601B3960020").description(), "door closed");
     assert_eq!(
         decode("050100E00700").description(),
         "keypad unlock (source 0, code 7): invalid code"
